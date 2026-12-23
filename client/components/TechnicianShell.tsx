@@ -1,0 +1,357 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ReactNode, useState, useSyncExternalStore } from "react";
+import { clearAuthSession } from "@/lib/auth";
+import {
+  TECHNICIAN_PROFILE_KEY,
+  TechnicianProfileData,
+} from "@/lib/technician";
+import {
+  TECH_NOTIFICATIONS_READ_KEY,
+  TECH_NOTIFICATION_IDS,
+  countUnreadNotifications,
+  getReadNotificationsSnapshot,
+  subscribeNotifications,
+} from "@/lib/notifications";
+
+export type TechnicianNavKey =
+  | "verification"
+  | "dashboard"
+  | "requests"
+  | "chat"
+  | "notifications"
+  | "profile";
+
+function subscribeStorage(callback: () => void) {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
+}
+
+function getProfileSnapshot(): string | null {
+  try {
+    return window.localStorage.getItem(TECHNICIAN_PROFILE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function getServerSnapshot(): string | null {
+  return null;
+}
+
+function getTechNotificationsSnapshot(): string {
+  return getReadNotificationsSnapshot(TECH_NOTIFICATIONS_READ_KEY);
+}
+
+function getServerNotificationsSnapshot(): string {
+  return "[]";
+}
+
+export function TechnicianShell({
+  activeKey,
+  verificationStatusOverride,
+  children,
+}: {
+  activeKey?: TechnicianNavKey;
+  verificationStatusOverride?: TechnicianProfileData["verificationStatus"];
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const rawProfile = useSyncExternalStore(
+    subscribeStorage,
+    getProfileSnapshot,
+    getServerSnapshot
+  );
+  const rawReadIds = useSyncExternalStore(
+    subscribeNotifications,
+    getTechNotificationsSnapshot,
+    getServerNotificationsSnapshot
+  );
+  const unreadCount = countUnreadNotifications(
+    rawReadIds,
+    TECH_NOTIFICATION_IDS
+  );
+
+  let storedStatus: TechnicianProfileData["verificationStatus"] = "NOT_SUBMITTED";
+  if (rawProfile) {
+    try {
+      const parsed = JSON.parse(rawProfile) as Partial<TechnicianProfileData>;
+      if (parsed.verificationStatus) storedStatus = parsed.verificationStatus;
+    } catch {
+      storedStatus = "NOT_SUBMITTED";
+    }
+  }
+
+  const effectiveStatus = verificationStatusOverride ?? storedStatus;
+  const isApproved = effectiveStatus === "APPROVED";
+
+  function handleLogout() {
+    clearAuthSession();
+    router.push("/login");
+  }
+
+  const items: Array<{
+    key: TechnicianNavKey;
+    label: string;
+    href: string;
+    locked: boolean;
+    icon: ReactNode;
+  }> = [
+    {
+      key: "verification",
+      label: "Verification",
+      href: "/dashboard/technician/verification",
+      locked: false,
+      icon: (
+        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+      ),
+    },
+    {
+      key: "dashboard",
+      label: isApproved ? "Dashboard" : "Dashboard (locked)",
+      href: "/dashboard/technician",
+      locked: !isApproved,
+      icon: (
+        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+      ),
+    },
+    {
+      key: "requests",
+      label: isApproved ? "Requests" : "Requests (locked)",
+      href: "/dashboard/technician/requests",
+      locked: !isApproved,
+      icon: (
+        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+        </svg>
+      ),
+    },
+    {
+      key: "chat",
+      label: isApproved ? "Chats" : "Chats (locked)",
+      href: "/dashboard/technician/chat",
+      locked: !isApproved,
+      icon: (
+        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      ),
+    },
+    {
+      key: "notifications",
+      label: "Notifications",
+      href: "/dashboard/technician/notifications",
+      locked: false,
+      icon: (
+        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        </svg>
+      ),
+    },
+    {
+      key: "profile",
+      label: "Profile & Availability",
+      href: "/dashboard/technician/profile",
+      locked: false,
+      icon: (
+        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+          <circle cx="12" cy="7" r="4" />
+        </svg>
+      ),
+    },
+  ];
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between gap-6">
+      <nav aria-label="Technician navigation" className="flex flex-col gap-1.5">
+        {items.map((item) => {
+          const active = activeKey === item.key;
+
+          if (item.locked) {
+            return (
+              <span
+                key={item.key}
+                aria-disabled="true"
+                title="Complete KYC verification and await admin approval to unlock"
+                className="flex cursor-not-allowed items-center justify-between gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-muted/60"
+              >
+                <span className="inline-flex items-center gap-3">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                <svg
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="3" y="11" width="18" height="11" rx="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+              </span>
+            );
+          }
+
+          const showBadge = item.key === "notifications" && unreadCount > 0;
+          return (
+            <Link
+              key={item.key}
+              href={item.href}
+              onClick={() => setMobileOpen(false)}
+              className={`btn-agri flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-semibold ${
+                active
+                  ? "btn-agri-primary text-white"
+                  : "btn-agri-outline text-muted hover:bg-surface-tint hover:text-primary"
+              }`}
+            >
+              <span className="inline-flex items-center gap-3">
+                <span className="relative inline-flex">
+                  {item.icon}
+                  {showBadge && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -right-1 -top-1 flex h-2 w-2"
+                    >
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                    </span>
+                  )}
+                </span>
+                <span>{item.label}</span>
+              </span>
+              {showBadge && (
+                <span
+                  aria-label={`${unreadCount} unread notifications`}
+                  className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                    active
+                      ? "bg-white/25 text-white"
+                      : "bg-harvest text-white shadow-xs"
+                  }`}
+                >
+                  {unreadCount}
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="border-t border-border pt-4">
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="btn-agri btn-agri-outline flex w-full items-center gap-3 border border-border bg-surface-solid/80 px-4 py-2.5 text-sm font-semibold text-muted hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+        >
+          <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+          <span>Logout</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="agri-contour-bg min-h-screen px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-6xl">
+        <div className="agri-card rounded-[2rem] p-4 sm:p-6">
+          {/* Top Bar */}
+          <div className="mb-6 flex items-center justify-between border-b border-border pb-4">
+            <Link
+              href="/"
+              className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
+                <svg
+                  aria-hidden="true"
+                  className="h-5 w-5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M12 22V12" />
+                  <path d="M12 12C12 7 7.5 4 3 4c0 4.5 3 8 9 8Z" />
+                  <path d="M12 14c0-5 4.5-8 9-8 0 4.5-3 8-9 8Z" />
+                </svg>
+              </span>
+              <span className="text-lg font-bold tracking-tight">
+                Agri<span className="text-primary">Farm</span>
+              </span>
+            </Link>
+
+            <span className="hidden rounded-full border border-harvest/35 bg-amber-50 px-3.5 py-1 text-xs font-semibold text-amber-800 lg:inline-flex">
+              Technician Portal · {isApproved ? "Verified" : effectiveStatus.replace("_", " ")}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen((prev) => !prev)}
+              aria-expanded={mobileOpen}
+              aria-label="Toggle technician sidebar"
+              className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
+            >
+              {unreadCount > 0 && !mobileOpen && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"
+                />
+              )}
+              {mobileOpen ? (
+                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              ) : (
+                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M4 7h16" />
+                  <path d="M4 12h16" />
+                  <path d="M4 17h16" />
+                </svg>
+              )}
+            </button>
+          </div>
+
+          {mobileOpen && (
+            <div className="animate-pop-in mb-6 rounded-2xl border border-border bg-surface-solid/95 p-4 lg:hidden">
+              {sidebarContent}
+            </div>
+          )}
+
+          <div className="grid gap-6 lg:grid-cols-[245px_1fr] lg:gap-8">
+            <aside className="hidden min-h-[540px] rounded-3xl border border-border bg-surface-solid/65 p-4 lg:block">
+              {sidebarContent}
+            </aside>
+
+            <main className="min-w-0 px-1 py-1 sm:px-2">{children}</main>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

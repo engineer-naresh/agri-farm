@@ -1,0 +1,352 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
+import {
+  getAuthSession,
+  getDashboardPathForRole,
+  savePendingDiagnosis,
+} from "@/lib/auth";
+
+const MAX_IMAGES = 5;
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_MIME_TYPES = new Set(["image/png", "image/jpeg"]);
+
+const CATEGORY_GROUPS = [
+  {
+    label: "Crops",
+    options: [
+      { value: "crop:DHAN", label: "Dhan (Rice)" },
+      { value: "crop:MAKAI", label: "Makai (Maize)" },
+      { value: "crop:GEHU", label: "Gehu (Wheat)" },
+      { value: "crop:VEGETABLES", label: "Vegetables" },
+      { value: "crop:OTHER", label: "Other Crop" },
+    ],
+  },
+  {
+    label: "Animals",
+    options: [
+      { value: "animal:COW", label: "Cow" },
+      { value: "animal:BUFFALO", label: "Buffalo" },
+      { value: "animal:GOAT", label: "Goat" },
+      { value: "animal:POULTRY", label: "Poultry" },
+      { value: "animal:OTHER", label: "Other Animal" },
+    ],
+  },
+];
+
+interface SelectedImage {
+  id: string;
+  file: File;
+  previewUrl: string;
+}
+
+function getCategoryLabel(value: string): string {
+  for (const group of CATEGORY_GROUPS) {
+    const match = group.options.find((opt) => opt.value === value);
+    if (match) return `${group.label} — ${match.label}`;
+  }
+  return value;
+}
+
+export function HeroAiInput() {
+  const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [images, setImages] = useState<SelectedImage[]>([]);
+  const [category, setCategory] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [isRedirecting, setIsRedirecting] = useState(false);
+
+  const imagesRef = useRef<SelectedImage[]>([]);
+  useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
+
+  useEffect(() => {
+    return () => {
+      imagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+    };
+  }, []);
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    setError(null);
+
+    const incoming = Array.from(fileList);
+    const remainingSlots = MAX_IMAGES - images.length;
+
+    if (remainingSlots <= 0) {
+      setError(`You can upload up to ${MAX_IMAGES} images per diagnosis.`);
+      event.target.value = "";
+      return;
+    }
+
+    const accepted: SelectedImage[] = [];
+    const rejectedMessages: string[] = [];
+
+    for (const file of incoming) {
+      if (!ALLOWED_MIME_TYPES.has(file.type)) {
+        rejectedMessages.push(`${file.name}: only PNG and JPEG images are allowed.`);
+        continue;
+      }
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        rejectedMessages.push(`${file.name}: exceeds 10 MB limit.`);
+        continue;
+      }
+      if (accepted.length >= remainingSlots) {
+        rejectedMessages.push(`Maximum ${MAX_IMAGES} images allowed.`);
+        break;
+      }
+      accepted.push({
+        id: `${file.name}-${file.lastModified}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      });
+    }
+
+    if (accepted.length > 0) {
+      setImages((prev) => [...prev, ...accepted]);
+    }
+    if (rejectedMessages.length > 0) {
+      setError(rejectedMessages[0]);
+    }
+
+    event.target.value = "";
+  }
+
+  function handleRemoveImage(id: string) {
+    setImages((prev) => {
+      const target = prev.find((img) => img.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((img) => img.id !== id);
+    });
+    setError(null);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+
+    if (images.length === 0) {
+      setError("Please upload at least 1 PNG or JPEG photo.");
+      return;
+    }
+    if (!category) {
+      setError("Please select a crop or animal category.");
+      return;
+    }
+    const trimmed = description.trim();
+    if (!trimmed) {
+      setError("Please describe the problem you are seeing.");
+      return;
+    }
+
+    savePendingDiagnosis({
+      category,
+      categoryLabel: getCategoryLabel(category),
+      description: trimmed,
+      imageCount: images.length,
+      imageNames: images.map((img) => img.file.name),
+      createdAt: new Date().toISOString(),
+    });
+
+    setIsRedirecting(true);
+
+    const session = getAuthSession();
+    if (session) {
+      router.push(getDashboardPathForRole(session.role));
+    } else {
+      router.push("/signup?from=diagnosis");
+    }
+  }
+
+  return (
+    <div className="agri-card rounded-3xl p-5 sm:p-6">
+      <div className="mb-4 flex items-center justify-between">
+        <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
+          <span className="h-2 w-2 rounded-full bg-accent" />
+          AI Input
+        </span>
+        <span className="rounded-full border border-accent/25 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
+          {images.length}/{MAX_IMAGES} photos
+        </span>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {/* Image Upload */}
+        <div>
+          <input
+            ref={fileInputRef}
+            id="diagnosis-images"
+            type="file"
+            accept="image/png,image/jpeg"
+            multiple
+            onChange={handleFileChange}
+            className="sr-only"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="btn-agri btn-agri-outline flex w-full items-center justify-center gap-2.5 border-2 border-dashed border-primary/25 bg-surface-tint/50 px-5 py-3.5 text-sm font-semibold text-primary hover:border-accent hover:bg-surface-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <svg
+              aria-hidden="true"
+              className="h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" x2="12" y1="3" y2="15" />
+            </svg>
+            <span>
+              {images.length > 0 ? "Add more photos" : "Image Upload"}
+            </span>
+          </button>
+          <p className="mt-1.5 text-center text-xs text-muted">
+            PNG or JPEG only, up to {MAX_IMAGES} images (max 10 MB each).
+          </p>
+
+          {images.length > 0 && (
+            <div className="mt-3 grid grid-cols-5 gap-2">
+              {images.map((img) => (
+                <div
+                  key={img.id}
+                  className="animate-pop-in group relative aspect-square overflow-hidden rounded-xl border border-border bg-surface-solid shadow-xs"
+                >
+                  <Image
+                    src={img.previewUrl}
+                    alt={img.file.name}
+                    fill
+                    unoptimized
+                    className="object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveImage(img.id)}
+                    aria-label={`Remove ${img.file.name}`}
+                    className="btn-agri absolute right-1 top-1 flex h-5 w-5 items-center justify-center bg-foreground/85 text-xs text-white hover:bg-foreground"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Category Select */}
+        <div>
+          <label
+            htmlFor="diagnosis-category"
+            className="mb-1.5 block text-xs font-semibold text-muted"
+          >
+            Category
+          </label>
+          <div className="relative">
+            <select
+              id="diagnosis-category"
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setError(null);
+              }}
+              className="w-full appearance-none rounded-2xl border border-border bg-surface-solid/90 px-4 py-2.5 pr-10 text-sm text-foreground outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+            >
+              <option value="">Select crop or animal category</option>
+              {CATEGORY_GROUPS.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-primary/70"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </div>
+        </div>
+
+        {/* Description */}
+        <div>
+          <label
+            htmlFor="diagnosis-description"
+            className="mb-1.5 block text-xs font-semibold text-muted"
+          >
+            Description
+          </label>
+          <textarea
+            id="diagnosis-description"
+            rows={3}
+            value={description}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              setError(null);
+            }}
+            placeholder="Describe spots, yellowing leaves, pests, or animal symptoms..."
+            className="w-full resize-none rounded-2xl border border-border bg-surface-solid/90 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/70 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+          />
+        </div>
+
+        {error && (
+          <p
+            role="alert"
+            className="animate-pop-in rounded-2xl border border-red-200 bg-red-50/95 px-3.5 py-2 text-xs font-medium text-red-700"
+          >
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={isRedirecting}
+          className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          <span>{isRedirecting ? "Continuing..." : "Get Answer"}</span>
+          <svg
+            aria-hidden="true"
+            className="h-4 w-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M5 12h14" />
+            <path d="m12 5 7 7-7 7" />
+          </svg>
+        </button>
+
+        <p className="text-center text-[11px] leading-relaxed text-muted">
+          AI guidance is informational only. New users are redirected to{" "}
+          <Link href="/signup" className="font-semibold text-primary hover:underline">
+            Sign Up
+          </Link>{" "}
+          before viewing results.
+        </p>
+      </form>
+    </div>
+  );
+}

@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+:root {
+  --background: #edf5ea;
+  --surface: rgba(255, 255, 255, 0.88);
+  --surface-solid: #ffffff;
+  --surface-tint: #e1f0df;
+  --foreground: #14261c;
+  --muted: #466052;
+  --border: rgba(31, 77, 54, 0.14);
+  --primary: #1b5e38;
+  --primary-hover: #14492b;
+  --accent: #3d9a5a;
+  --harvest: #d99b26;
+  --soil: #132b1f;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-solid: var(--surface-solid);
+  --color-surface-tint: var(--surface-tint);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-accent: var(--accent);
+  --color-harvest: var(--harvest);
+  --color-soil: var(--soil);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  background-color: #edf5ea;
+  background-image:
+    radial-gradient(ellipse 68% 48% at 88% 4%, rgba(238, 211, 134, 0.42), transparent 68%),
+    radial-gradient(ellipse 58% 44% at 8% 18%, rgba(124, 196, 135, 0.34), transparent 70%),
+    radial-gradient(ellipse 64% 52% at 92% 72%, rgba(102, 179, 121, 0.28), transparent 70%),
+    radial-gradient(ellipse 55% 42% at 14% 88%, rgba(217, 176, 86, 0.22), transparent 68%),
+    linear-gradient(180deg, #f3f8ef 0%, #e9f3e5 48%, #e2efe0 100%);
+  background-attachment: fixed;
+}
+
+/* Subtle agricultural terrace contour pattern */
+.agri-contour-bg {
+  background-image: url("data:image/svg+xml,%3Csvg width='160' height='80' viewBox='0 0 160 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 40 C40 12, 120 68, 160 40' fill='none' stroke='%231b5e38' stroke-opacity='0.055' stroke-width='1.2'/%3E%3Cpath d='M0 64 C40 36, 120 92, 160 64' fill='none' stroke='%231b5e38' stroke-opacity='0.04' stroke-width='1.2'/%3E%3Cpath d='M0 16 C40 -12, 120 44, 160 16' fill='none' stroke='%233d9a5a' stroke-opacity='0.04' stroke-width='1.2'/%3E%3C/svg%3E");
+  background-size: 320px 160px;
+}
+
+/* Modern curved button tactile click + ripple animation */
+.btn-agri {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  cursor: pointer;
+  transform: translateZ(0);
+  transition:
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.btn-agri::after {
+  content: "";
+  position: absolute;
+  inset: 50%;
+  width: 0;
+  height: 0;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 70%);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.btn-agri:hover {
+  transform: translateY(-2px);
+}
+
+.btn-agri:active {
+  transform: translateY(0) scale(0.94);
+  transition-duration: 85ms;
+}
+
+.btn-agri:active::after {
+  width: 240%;
+  height: 240%;
+  opacity: 1;
+  transition: width 0ms, height 0ms, opacity 0ms;
+}
+
+.btn-agri:not(:active)::after {
+  width: 300%;
+  height: 300%;
+  opacity: 0;
+  transition: width 460ms ease-out, height 460ms ease-out, opacity 460ms ease-out;
+}
+
+/* Subtle glossy sheen for primary buttons */
+.btn-agri-primary {
+  background-image: linear-gradient(135deg, #217344 0%, #1b5e38 55%, #154b2d 100%);
+  box-shadow: 0 8px 20px -8px rgba(27, 94, 56, 0.55);
+}
+
+.btn-agri-primary:hover {
+  background-image: linear-gradient(135deg, #25804c 0%, #1e683e 55%, #165130 100%);
+  box-shadow: 0 12px 26px -8px rgba(27, 94, 56, 0.65);
+}
+
+.btn-agri-primary:active {
+  box-shadow: 0 4px 12px -4px rgba(27, 94, 56, 0.5);
+}
+
+.btn-agri-outline {
+  box-shadow: 0 4px 12px -8px rgba(20, 38, 28, 0.25);
+}
+
+.btn-agri-outline::after {
+  background: radial-gradient(circle, rgba(27, 94, 56, 0.22) 0%, rgba(27, 94, 56, 0) 70%);
+}
+
+@keyframes agri-pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-pop-in {
+  animation: agri-pop-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Glass card surface */
+.agri-card {
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 36px -22px rgba(20, 56, 36, 0.32);
+}
+
+/* CTA forest banner subtle organic overlay */
+.agri-banner-bg {
+  background-image:
+    radial-gradient(ellipse 60% 80% at 15% 15%, rgba(121, 204, 134, 0.26), transparent 65%),
+    radial-gradient(ellipse 55% 75% at 88% 85%, rgba(217, 155, 38, 0.24), transparent 65%),
+    linear-gradient(135deg, #16442a 0%, #1e5b37 52%, #297045 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-agri,
+  .btn-agri::after,
+  .animate-pop-in {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .btn-agri:hover,
+  .btn-agri:active {
+    transform: none !important;
+  }
+}

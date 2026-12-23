@@ -1,0 +1,405 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+import {
+  NEPAL_PROVINCES,
+  NEPAL_PROVINCES_DISTRICTS,
+} from "@/lib/farmer";
+import {
+  TechAvailabilitySlot,
+  TechnicianProfileData,
+  WEEKDAYS,
+  Weekday,
+  createSlotId,
+  readTechAvailability,
+  readTechnicianProfile,
+  saveTechAvailability,
+  saveTechnicianProfile,
+} from "@/lib/technician";
+
+function getInitialProfile(): TechnicianProfileData {
+  const saved = readTechnicianProfile();
+  if (saved) return saved;
+  return {
+    fullName: "",
+    specialization: "",
+    experienceYears: "",
+    consultationFee: "500",
+    province: "Bagmati Province",
+    district: "Chitwan",
+    documents: [],
+    verificationStatus: "APPROVED",
+    submittedAt: null,
+    reviewNote: null,
+  };
+}
+
+export function TechnicianProfileAvailabilityView() {
+  const [initial] = useState<TechnicianProfileData>(() => getInitialProfile());
+  const [fullName, setFullName] = useState(initial.fullName);
+  const [specialization, setSpecialization] = useState(initial.specialization);
+  const [experienceYears, setExperienceYears] = useState(initial.experienceYears);
+  const [consultationFee, setConsultationFee] = useState(initial.consultationFee);
+  const [province, setProvince] = useState(initial.province);
+  const [district, setDistrict] = useState(initial.district);
+  const [availabilityStatus, setAvailabilityStatus] = useState<
+    "AVAILABLE" | "UNAVAILABLE"
+  >("AVAILABLE");
+
+  const [slots, setSlots] = useState<TechAvailabilitySlot[]>(() =>
+    readTechAvailability()
+  );
+  const [newDay, setNewDay] = useState<Weekday>("Tuesday");
+  const [newStart, setNewStart] = useState("09:00");
+  const [newEnd, setNewEnd] = useState("15:00");
+  const [error, setError] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+
+  const districts = province ? (NEPAL_PROVINCES_DISTRICTS[province] ?? []) : [];
+
+  function handleAddSlot() {
+    setError(null);
+    setSavedMessage(null);
+    if (!newStart || !newEnd || newStart >= newEnd) {
+      setError("End time must be after start time.");
+      return;
+    }
+    const next: TechAvailabilitySlot[] = [
+      ...slots,
+      {
+        id: createSlotId(),
+        dayOfWeek: newDay,
+        startTime: newStart,
+        endTime: newEnd,
+      },
+    ];
+    setSlots(next);
+  }
+
+  function handleRemoveSlot(id: string) {
+    setSlots((prev) => prev.filter((s) => s.id !== id));
+    setSavedMessage(null);
+  }
+
+  function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSavedMessage(null);
+
+    if (!fullName.trim()) {
+      setError("Please enter your full name.");
+      return;
+    }
+    const fee = Number(consultationFee);
+    if (!consultationFee.trim() || Number.isNaN(fee) || fee <= 0) {
+      setError("Consultation fee must be a positive amount in Rs.");
+      return;
+    }
+    const exp = Number(experienceYears || "0");
+    if (Number.isNaN(exp) || exp < 0) {
+      setError("Experience years must be 0 or greater.");
+      return;
+    }
+
+    saveTechnicianProfile({
+      ...initial,
+      fullName: fullName.trim(),
+      specialization: specialization.trim(),
+      experienceYears: experienceYears.trim(),
+      consultationFee: consultationFee.trim(),
+      province,
+      district,
+    });
+    saveTechAvailability(slots);
+    setSavedMessage(
+      "Profile and weekly availability saved. Future bookings will snapshot your updated fee."
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+            Profile &amp; Availability
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            Manage your fee, specialization, location, and weekly consultation hours.
+          </p>
+        </div>
+
+        {/* Availability Status Toggle Pill */}
+        <button
+          type="button"
+          onClick={() =>
+            setAvailabilityStatus((prev) =>
+              prev === "AVAILABLE" ? "UNAVAILABLE" : "AVAILABLE"
+            )
+          }
+          aria-pressed={availabilityStatus === "AVAILABLE"}
+          className={`btn-agri inline-flex items-center gap-2 border px-5 py-2 text-xs font-bold ${
+            availabilityStatus === "AVAILABLE"
+              ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+              : "border-border bg-background text-muted"
+          }`}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              availabilityStatus === "AVAILABLE" ? "bg-accent" : "bg-muted"
+            }`}
+          />
+          {availabilityStatus === "AVAILABLE" ? "Available" : "Unavailable"}
+        </button>
+      </div>
+
+      <form onSubmit={handleSave} className="space-y-6" noValidate>
+        {/* Profile Card (no bio field per V1 OpenSpec) */}
+        <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
+          <h2 className="mb-4 text-base font-bold text-foreground">
+            Professional Details
+          </h2>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label
+                htmlFor="tp-name"
+                className="mb-1.5 block text-xs font-semibold text-muted"
+              >
+                Full Name
+              </label>
+              <input
+                id="tp-name"
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Dr. Ramesh Adhikari"
+                className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="tp-spec"
+                className="mb-1.5 block text-xs font-semibold text-muted"
+              >
+                Specialization
+              </label>
+              <input
+                id="tp-spec"
+                type="text"
+                value={specialization}
+                onChange={(e) => setSpecialization(e.target.value)}
+                placeholder="Rice & Grain Crops"
+                className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="tp-exp"
+                className="mb-1.5 block text-xs font-semibold text-muted"
+              >
+                Experience (years)
+              </label>
+              <input
+                id="tp-exp"
+                type="number"
+                min="0"
+                value={experienceYears}
+                onChange={(e) => setExperienceYears(e.target.value)}
+                placeholder="5"
+                className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="tp-fee"
+                className="mb-1.5 block text-xs font-semibold text-muted"
+              >
+                Consultation Fee (Rs)
+              </label>
+              <input
+                id="tp-fee"
+                type="number"
+                min="1"
+                value={consultationFee}
+                onChange={(e) => setConsultationFee(e.target.value)}
+                placeholder="500"
+                className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="tp-province"
+                className="mb-1.5 block text-xs font-semibold text-muted"
+              >
+                Province
+              </label>
+              <select
+                id="tp-province"
+                value={province}
+                onChange={(e) => {
+                  setProvince(e.target.value);
+                  setDistrict("");
+                }}
+                className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="">Select Province</option>
+                {NEPAL_PROVINCES.map((prov) => (
+                  <option key={prov} value={prov}>
+                    {prov}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="tp-district"
+                className="mb-1.5 block text-xs font-semibold text-muted"
+              >
+                District
+              </label>
+              <select
+                id="tp-district"
+                value={district}
+                disabled={!province}
+                onChange={(e) => setDistrict(e.target.value)}
+                className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none disabled:opacity-60 focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="">Select District</option>
+                {districts.map((dist) => (
+                  <option key={dist} value={dist}>
+                    {dist}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        {/* Weekly Availability Card */}
+        <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
+          <h2 className="mb-4 text-base font-bold text-foreground">
+            Weekly Availability
+          </h2>
+
+          {/* Add Slot Row */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_130px_130px_auto] sm:items-end">
+            <div>
+              <label
+                htmlFor="slot-day"
+                className="mb-1 block text-xs font-semibold text-muted"
+              >
+                Day
+              </label>
+              <select
+                id="slot-day"
+                value={newDay}
+                onChange={(e) => setNewDay(e.target.value as Weekday)}
+                className="w-full rounded-2xl border border-border bg-background/80 px-3.5 py-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              >
+                {WEEKDAYS.map((day) => (
+                  <option key={day} value={day}>
+                    {day}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="slot-start"
+                className="mb-1 block text-xs font-semibold text-muted"
+              >
+                Start
+              </label>
+              <input
+                id="slot-start"
+                type="time"
+                value={newStart}
+                onChange={(e) => setNewStart(e.target.value)}
+                className="w-full rounded-2xl border border-border bg-background/80 px-3.5 py-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="slot-end"
+                className="mb-1 block text-xs font-semibold text-muted"
+              >
+                End
+              </label>
+              <input
+                id="slot-end"
+                type="time"
+                value={newEnd}
+                onChange={(e) => setNewEnd(e.target.value)}
+                className="w-full rounded-2xl border border-border bg-background/80 px-3.5 py-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleAddSlot}
+              className="btn-agri btn-agri-outline border border-primary/35 bg-surface-tint px-5 py-2.5 text-xs font-semibold text-primary hover:bg-surface-tint/80"
+            >
+              + Add Slot
+            </button>
+          </div>
+
+          {/* Slot List */}
+          <ul className="mt-5 space-y-2.5">
+            {slots.map((slot) => (
+              <li
+                key={slot.id}
+                className="flex items-center justify-between rounded-2xl border border-border bg-background/70 px-4 py-3 text-sm"
+              >
+                <span className="font-semibold text-foreground">
+                  {slot.dayOfWeek}{" "}
+                  <span className="ml-2 font-mono text-xs font-normal text-muted">
+                    {slot.startTime} – {slot.endTime}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveSlot(slot.id)}
+                  className="btn-agri px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        {error && (
+          <p
+            role="alert"
+            className="animate-pop-in rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700"
+          >
+            {error}
+          </p>
+        )}
+
+        {savedMessage && (
+          <p
+            role="status"
+            className="animate-pop-in rounded-2xl border border-accent/35 bg-surface-tint px-4 py-2.5 text-xs font-medium text-primary"
+          >
+            {savedMessage}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          className="btn-agri btn-agri-primary px-8 py-3.5 text-sm font-semibold text-white"
+        >
+          Save Profile &amp; Availability
+        </button>
+      </form>
+    </div>
+  );
+}
