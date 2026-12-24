@@ -1,20 +1,28 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
-import { getAuthSession } from "@/lib/auth";
+import { useEffect, useState } from "react";
 import {
-  AdminUserRecord,
-  createAuditEntry,
-  getAdminServerSnapshot,
-  getAdminStoreSnapshot,
-  parseAdminStore,
-  saveAdminStore,
-  subscribeAdminStore,
-} from "@/lib/admin";
+  AdminBookingApiItem,
+  AdminPaymentApiItem,
+  AdminUserApiItem,
+  ApiError,
+  fetchAdminBookings,
+  fetchAdminPayments,
+  fetchAdminUsers,
+  resolveAdminDispute,
+  toggleAdminUserActive,
+  verifyAdminQrPayment,
+} from "@/lib/api";
 
 type RecordsTab = "users" | "bookings" | "payments";
 const PAGE_SIZE = 5;
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 export function AdminRecordsView() {
   const searchParams = useSearchParams();
@@ -26,19 +34,67 @@ export function AdminRecordsView() {
         ? "bookings"
         : "users";
 
-  const rawStore = useSyncExternalStore(
-    subscribeAdminStore,
-    getAdminStoreSnapshot,
-    getAdminServerSnapshot
-  );
-  const store = parseAdminStore(rawStore);
-
   const [activeTab, setActiveTab] = useState<RecordsTab>(initialTab);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [page, setPage] = useState(1);
-  const [selectedUser, setSelectedUser] = useState<AdminUserRecord | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [users, setUsers] = useState<AdminUserApiItem[]>([]);
+  const [bookings, setBookings] = useState<AdminBookingApiItem[]>([]);
+  const [payments, setPayments] = useState<AdminPaymentApiItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedUser, setSelectedUser] = useState<AdminUserApiItem | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const params = {
+      search: searchQuery.trim() || undefined,
+      status: statusFilter,
+      page,
+      limit: PAGE_SIZE,
+    };
+
+    const req =
+      activeTab === "users"
+        ? fetchAdminUsers(params).then((r) => {
+            if (!active) return;
+            setUsers(r.users);
+            setTotal(r.total);
+          })
+        : activeTab === "bookings"
+          ? fetchAdminBookings(params).then((r) => {
+              if (!active) return;
+              setBookings(r.bookings);
+              setTotal(r.total);
+            })
+          : fetchAdminPayments(params).then((r) => {
+              if (!active) return;
+              setPayments(r.payments);
+              setTotal(r.total);
+            });
+
+    req
+      .then(() => {
+        if (!active) return;
+        setError(null);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof ApiError ? err.message : "Failed to load records."
+        );
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeTab, searchQuery, statusFilter, page, reloadKey]);
 
   function switchTab(next: RecordsTab) {
     setActiveTab(next);
@@ -47,145 +103,57 @@ export function AdminRecordsView() {
     setPage(1);
     setSelectedUser(null);
     setFeedback(null);
+    setError(null);
+    setLoading(true);
   }
 
-  function handleToggleUserActive(user: AdminUserRecord) {
-    const adminEmail = getAuthSession()?.email ?? "admin@gmail.com";
-    const nextActive = !user.isActive;
-    saveAdminStore({
-      ...store,
-      users: store.users.map((u) =>
-        u.id === user.id ? { ...u, isActive: nextActive } : u
-      ),
-      auditLogs: [
-        createAuditEntry(
-          adminEmail,
-          nextActive ? "REACTIVATE_USER" : "DEACTIVATE_USER",
-          user.name,
-          null
-        ),
-        ...store.auditLogs,
-      ],
-    });
-    if (selectedUser?.id === user.id) {
-      setSelectedUser({ ...user, isActive: nextActive });
+  async function handleToggleUserActive(user: AdminUserApiItem) {
+    setError(null);
+    setFeedback(null);
+    try {
+      await toggleAdminUserActive(user.id, !user.isActive);
+      if (selectedUser?.id === user.id) {
+        setSelectedUser({ ...user, isActive: !user.isActive });
+      }
+      setFeedback(
+        `${user.name} account ${!user.isActive ? "reactivated" : "deactivated"} in Supabase.`
+      );
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Action failed.");
     }
-    setFeedback(
-      `${user.name} account ${nextActive ? "reactivated" : "deactivated"} and logged.`
-    );
   }
 
-  function handleResolveDispute(bookingId: string) {
-    const target = store.bookings.find((b) => b.id === bookingId);
-    if (!target) return;
-    const adminEmail = getAuthSession()?.email ?? "admin@gmail.com";
-    saveAdminStore({
-      ...store,
-      bookings: store.bookings.map((b) =>
-        b.id === bookingId ? { ...b, status: "COMPLETED" } : b
-      ),
-      auditLogs: [
-        createAuditEntry(
-          adminEmail,
-          "RESOLVE_DISPUTE",
-          `${target.id} (${target.farmerName})`,
-          "Dispute reviewed and resolved."
-        ),
-        ...store.auditLogs,
-      ],
-    });
-    setFeedback(
-      `Dispute on booking ${bookingId} marked resolved and recorded in Audit Log.`
-    );
-  }
-
-  function handleVerifyQr(paymentId: string) {
-    const payment = store.payments.find((p) => p.id === paymentId);
-    if (!payment || payment.provider !== "QR" || payment.status !== "PENDING") {
-      return;
+  async function handleResolveDispute(bookingId: string) {
+    setError(null);
+    setFeedback(null);
+    try {
+      await resolveAdminDispute(bookingId);
+      setFeedback(`Dispute on booking ${bookingId.slice(0, 8)} resolved.`);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Action failed.");
     }
-    const adminEmail = getAuthSession()?.email ?? "admin@gmail.com";
-
-    saveAdminStore({
-      ...store,
-      payments: store.payments.map((p) =>
-        p.id === paymentId ? { ...p, status: "SUCCESS" } : p
-      ),
-      bookings: store.bookings.map((b) =>
-        b.id === payment.bookingId && payment.paymentType === "ADVANCE"
-          ? { ...b, status: "CONFIRMED" }
-          : b
-      ),
-      auditLogs: [
-        createAuditEntry(
-          adminEmail,
-          "VERIFY_QR_PAYMENT",
-          `${payment.id} · Rs ${payment.amount} (${payment.paymentType})`,
-          `Confirmed funds arrived for ref ${payment.referenceId}.`
-        ),
-        ...store.auditLogs,
-      ],
-    });
-
-    setFeedback(
-      payment.paymentType === "ADVANCE"
-        ? `QR payment ${payment.id} verified. Booking ${payment.bookingId} moved to CONFIRMED and chat is now open.`
-        : `Final QR payment ${payment.id} verified as SUCCESS.`
-    );
   }
 
-  const q = searchQuery.trim().toLowerCase();
+  async function handleVerifyQr(payment: AdminPaymentApiItem) {
+    setError(null);
+    setFeedback(null);
+    try {
+      await verifyAdminQrPayment(payment.id);
+      setFeedback(
+        payment.paymentType === "ADVANCE"
+          ? `QR payment verified! Booking moved to CONFIRMED and chat room created.`
+          : `Final QR payment verified as SUCCESS.`
+      );
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Verification failed.");
+    }
+  }
 
-  // Filtered datasets
-  const filteredUsers = store.users.filter((u) => {
-    if (statusFilter === "ACTIVE" && !u.isActive) return false;
-    if (statusFilter === "INACTIVE" && u.isActive) return false;
-    if (!q) return true;
-    return (
-      u.name.toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q) ||
-      u.role.toLowerCase().includes(q) ||
-      u.district.toLowerCase().includes(q)
-    );
-  });
-
-  const filteredBookings = store.bookings.filter((b) => {
-    if (statusFilter !== "ALL" && b.status !== statusFilter) return false;
-    if (!q) return true;
-    return (
-      b.id.toLowerCase().includes(q) ||
-      b.farmerName.toLowerCase().includes(q) ||
-      b.technicianName.toLowerCase().includes(q) ||
-      b.crop.toLowerCase().includes(q)
-    );
-  });
-
-  const filteredPayments = store.payments.filter((p) => {
-    if (statusFilter !== "ALL" && p.status !== statusFilter) return false;
-    if (!q) return true;
-    return (
-      p.id.toLowerCase().includes(q) ||
-      p.bookingId.toLowerCase().includes(q) ||
-      p.farmerName.toLowerCase().includes(q) ||
-      p.provider.toLowerCase().includes(q) ||
-      p.referenceId.toLowerCase().includes(q)
-    );
-  });
-
-  const currentListLength =
-    activeTab === "users"
-      ? filteredUsers.length
-      : activeTab === "bookings"
-        ? filteredBookings.length
-        : filteredPayments.length;
-
-  const totalPages = Math.max(1, Math.ceil(currentListLength / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const startIdx = (safePage - 1) * PAGE_SIZE;
-
-  const pagedUsers = filteredUsers.slice(startIdx, startIdx + PAGE_SIZE);
-  const pagedBookings = filteredBookings.slice(startIdx, startIdx + PAGE_SIZE);
-  const pagedPayments = filteredPayments.slice(startIdx, startIdx + PAGE_SIZE);
 
   const tabs: Array<{ key: RecordsTab; label: string }> = [
     { key: "users", label: "Users" },
@@ -224,11 +192,10 @@ export function AdminRecordsView() {
           Records
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Manage platform users, inspect bookings &amp; disputes, and verify manual QR payments.
+          Live paginated Supabase records for users, bookings, disputes, and manual QR payments.
         </p>
       </div>
 
-      {/* 3 Tabs: Users | Bookings | Payments */}
       <div
         role="tablist"
         aria-label="Admin records tabs"
@@ -255,14 +222,12 @@ export function AdminRecordsView() {
         })}
       </div>
 
-      {/* QR Policy Banner */}
       {activeTab === "payments" && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-900">
-          Before clicking <span className="font-bold">Verify QR</span>, confirm that funds actually arrived in the official account — a screenshot alone is never proof of payment.
+          Before clicking <span className="font-bold">Verify QR</span>, confirm funds arrived in the official account — a screenshot alone is never proof of payment.
         </div>
       )}
 
-      {/* Search + Status Filter */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_200px]">
         <input
           type="search"
@@ -293,16 +258,18 @@ export function AdminRecordsView() {
         </select>
       </div>
 
+      {error && (
+        <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+          {error}
+        </p>
+      )}
+
       {feedback && (
-        <p
-          role="status"
-          className="animate-pop-in rounded-2xl border border-accent/35 bg-surface-tint px-4 py-3 text-xs font-medium text-primary"
-        >
+        <p role="status" className="animate-pop-in rounded-2xl border border-accent/35 bg-surface-tint px-4 py-3 text-xs font-medium text-primary">
           {feedback}
         </p>
       )}
 
-      {/* Selected User Detail Drawer */}
       {activeTab === "users" && selectedUser && (
         <div className="animate-pop-in flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-primary/25 bg-surface-tint/65 p-5 text-xs">
           <div className="space-y-1">
@@ -316,7 +283,7 @@ export function AdminRecordsView() {
               {selectedUser.email} · {selectedUser.phone} · {selectedUser.district}
             </p>
             <p className="text-muted">
-              Joined: {selectedUser.joinedAt} · Account:{" "}
+              Joined: {formatDate(selectedUser.joinedAt)} · Account:{" "}
               <span className="font-semibold text-foreground">
                 {selectedUser.isActive ? "Active" : "Inactive"}
               </span>
@@ -332,233 +299,228 @@ export function AdminRecordsView() {
         </div>
       )}
 
-      {/* Tables */}
       <div className="overflow-hidden rounded-3xl border border-border bg-surface-solid/95 shadow-xs">
-        <div className="overflow-x-auto">
-          {activeTab === "users" && (
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
-                  <th className="px-5 py-3.5">Name</th>
-                  <th className="px-5 py-3.5">Role</th>
-                  <th className="px-5 py-3.5">District</th>
-                  <th className="px-5 py-3.5">Status</th>
-                  <th className="px-5 py-3.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {pagedUsers.map((user) => (
-                  <tr key={user.id} className="hover:bg-surface-tint/30">
-                    <td className="px-5 py-3.5">
-                      <p className="font-semibold text-foreground">{user.name}</p>
-                      <p className="text-xs text-muted">{user.email}</p>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs font-semibold text-primary">
-                      {user.role}
-                    </td>
-                    <td className="px-5 py-3.5 text-xs text-muted">
-                      {user.district}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`inline-flex rounded-full border px-3 py-0.5 text-xs font-semibold ${
-                          user.isActive
-                            ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                            : "border-red-200 bg-red-50 text-red-700"
-                        }`}
-                      >
-                        {user.isActive ? "Active" : "Inactive"}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedUser(user)}
-                          className="btn-agri btn-agri-outline border border-border bg-surface-solid px-3.5 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
+        {loading ? (
+          <div className="p-10 text-center text-sm text-muted">
+            Loading {activeTab}...
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            {activeTab === "users" && (
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <th className="px-5 py-3.5">Name</th>
+                    <th className="px-5 py-3.5">Role</th>
+                    <th className="px-5 py-3.5">District</th>
+                    <th className="px-5 py-3.5">Status</th>
+                    <th className="px-5 py-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {users.map((user) => (
+                    <tr key={user.id} className="hover:bg-surface-tint/30">
+                      <td className="px-5 py-3.5">
+                        <p className="font-semibold text-foreground">{user.name}</p>
+                        <p className="text-xs text-muted">{user.email}</p>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs font-semibold text-primary">
+                        {user.role}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs text-muted">
+                        {user.district}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex rounded-full border px-3 py-0.5 text-xs font-semibold ${
+                            user.isActive
+                              ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                              : "border-red-200 bg-red-50 text-red-700"
+                          }`}
                         >
-                          View Details
-                        </button>
-                        {user.role !== "ADMIN" && (
+                          {user.isActive ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                        <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => handleToggleUserActive(user)}
-                            className={`btn-agri border px-3.5 py-1.5 text-xs font-semibold ${
-                              user.isActive
-                                ? "border-red-200 bg-surface-solid text-red-700 hover:bg-red-50"
-                                : "border-emerald-300 bg-emerald-50 text-emerald-800"
-                            }`}
+                            onClick={() => setSelectedUser(user)}
+                            className="btn-agri btn-agri-outline border border-border bg-surface-solid px-3.5 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
                           >
-                            {user.isActive ? "Deactivate" : "Reactivate"}
+                            View Details
                           </button>
+                          {user.role !== "ADMIN" && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleUserActive(user)}
+                              className={`btn-agri border px-3.5 py-1.5 text-xs font-semibold ${
+                                user.isActive
+                                  ? "border-red-200 bg-surface-solid text-red-700 hover:bg-red-50"
+                                  : "border-emerald-300 bg-emerald-50 text-emerald-800"
+                              }`}
+                            >
+                              {user.isActive ? "Deactivate" : "Reactivate"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            {activeTab === "bookings" && (
+              <table className="w-full min-w-[660px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <th className="px-5 py-3.5">Booking</th>
+                    <th className="px-5 py-3.5">Farmer / Tech</th>
+                    <th className="px-5 py-3.5">Crop &amp; Fee</th>
+                    <th className="px-5 py-3.5">Status</th>
+                    <th className="px-5 py-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {bookings.map((booking) => (
+                    <tr key={booking.id} className="hover:bg-surface-tint/30">
+                      <td className="px-5 py-3.5">
+                        <p className="font-mono text-xs font-bold text-foreground">
+                          {booking.id.slice(0, 8)}
+                        </p>
+                        <p className="text-[11px] text-muted">
+                          {formatDate(booking.scheduledDate)}
+                        </p>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <p className="font-semibold text-foreground">{booking.farmerName}</p>
+                        <p className="text-muted">{booking.technicianName}</p>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <p className="font-semibold text-foreground">{booking.crop}</p>
+                        <p className="text-muted">Rs {booking.totalFee}</p>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex rounded-full border px-3 py-0.5 text-xs font-semibold ${
+                            booking.status === "DISPUTED"
+                              ? "border-red-300 bg-red-50 text-red-700"
+                              : booking.status === "COMPLETED"
+                                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                                : "border-primary/25 bg-surface-tint text-primary"
+                          }`}
+                        >
+                          {booking.status.replaceAll("_", " ")}
+                        </span>
+                        {booking.disputeNote && booking.status === "DISPUTED" && (
+                          <p className="mt-1 max-w-[200px] text-[11px] text-red-700">
+                            {booking.disputeNote}
+                          </p>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                        {booking.status === "DISPUTED" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleResolveDispute(booking.id)}
+                            className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+                          >
+                            Resolve
+                          </button>
+                        ) : (
+                          <span className="text-xs text-muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
 
-          {activeTab === "bookings" && (
-            <table className="w-full min-w-[660px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
-                  <th className="px-5 py-3.5">Booking</th>
-                  <th className="px-5 py-3.5">Farmer / Tech</th>
-                  <th className="px-5 py-3.5">Crop &amp; Fee</th>
-                  <th className="px-5 py-3.5">Status</th>
-                  <th className="px-5 py-3.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {pagedBookings.map((booking) => (
-                  <tr key={booking.id} className="hover:bg-surface-tint/30">
-                    <td className="px-5 py-3.5">
-                      <p className="font-mono text-xs font-bold text-foreground">
-                        {booking.id}
-                      </p>
-                      <p className="text-[11px] text-muted">
-                        {booking.scheduledDate}
-                      </p>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs">
-                      <p className="font-semibold text-foreground">
-                        {booking.farmerName}
-                      </p>
-                      <p className="text-muted">{booking.technicianName}</p>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs">
-                      <p className="font-semibold text-foreground">
-                        {booking.crop}
-                      </p>
-                      <p className="text-muted">Rs {booking.totalFee}</p>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`inline-flex rounded-full border px-3 py-0.5 text-xs font-semibold ${
-                          booking.status === "DISPUTED"
-                            ? "border-red-300 bg-red-50 text-red-700"
-                            : booking.status === "COMPLETED"
+            {activeTab === "payments" && (
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
+                    <th className="px-5 py-3.5">Payment / Ref</th>
+                    <th className="px-5 py-3.5">Farmer / Type</th>
+                    <th className="px-5 py-3.5">Method / Amount</th>
+                    <th className="px-5 py-3.5">Status</th>
+                    <th className="px-5 py-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {payments.map((payment) => (
+                    <tr key={payment.id} className="hover:bg-surface-tint/30">
+                      <td className="px-5 py-3.5">
+                        <p className="font-mono text-xs font-bold text-foreground">
+                          {payment.id.slice(0, 8)}
+                        </p>
+                        <p className="font-mono text-[11px] text-muted">
+                          {payment.referenceId}
+                        </p>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <p className="font-semibold text-foreground">{payment.farmerName}</p>
+                        <p className="text-muted">
+                          {payment.paymentType} · {payment.bookingId.slice(0, 8)}
+                        </p>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <p className="font-bold text-foreground">Rs {payment.amount}</p>
+                        <p className="text-muted">{payment.provider}</p>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex rounded-full border px-3 py-0.5 text-xs font-semibold ${
+                            payment.status === "SUCCESS"
                               ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                              : "border-primary/25 bg-surface-tint text-primary"
-                        }`}
-                      >
-                        {booking.status.replaceAll("_", " ")}
-                      </span>
-                      {booking.disputeNote && booking.status === "DISPUTED" && (
-                        <p className="mt-1 max-w-[200px] text-[11px] text-red-700">
-                          {booking.disputeNote}
-                        </p>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                      {booking.status === "DISPUTED" ? (
-                        <button
-                          type="button"
-                          onClick={() => handleResolveDispute(booking.id)}
-                          className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+                              : payment.status === "FAILED"
+                                ? "border-red-200 bg-red-50 text-red-700"
+                                : "border-amber-300 bg-amber-50 text-amber-800"
+                          }`}
                         >
-                          Resolve
-                        </button>
-                      ) : (
-                        <span className="text-xs text-muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {activeTab === "payments" && (
-            <table className="w-full min-w-[680px] text-left text-sm">
-              <thead>
-                <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
-                  <th className="px-5 py-3.5">Payment / Ref</th>
-                  <th className="px-5 py-3.5">Farmer / Type</th>
-                  <th className="px-5 py-3.5">Method / Amount</th>
-                  <th className="px-5 py-3.5">Status</th>
-                  <th className="px-5 py-3.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {pagedPayments.map((payment) => (
-                  <tr key={payment.id} className="hover:bg-surface-tint/30">
-                    <td className="px-5 py-3.5">
-                      <p className="font-mono text-xs font-bold text-foreground">
-                        {payment.id}
-                      </p>
-                      <p className="font-mono text-[11px] text-muted">
-                        {payment.referenceId}
-                      </p>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs">
-                      <p className="font-semibold text-foreground">
-                        {payment.farmerName}
-                      </p>
-                      <p className="text-muted">
-                        {payment.paymentType} · {payment.bookingId}
-                      </p>
-                    </td>
-                    <td className="px-5 py-3.5 text-xs">
-                      <p className="font-bold text-foreground">
-                        Rs {payment.amount}
-                      </p>
-                      <p className="text-muted">{payment.provider}</p>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`inline-flex rounded-full border px-3 py-0.5 text-xs font-semibold ${
-                          payment.status === "SUCCESS"
-                            ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                            : payment.status === "FAILED"
-                              ? "border-red-200 bg-red-50 text-red-700"
-                              : "border-amber-300 bg-amber-50 text-amber-800"
-                        }`}
-                      >
-                        {payment.status}
-                      </span>
-                      {payment.status === "FAILED" && payment.failureReason && (
-                        <p className="mt-1 max-w-[200px] text-[11px] text-red-700">
-                          {payment.failureReason}
-                        </p>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                      {payment.provider === "QR" &&
-                      payment.status === "PENDING" ? (
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyQr(payment.id)}
-                          className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
-                        >
-                          Verify QR
-                        </button>
-                      ) : (
-                        <span className="text-xs text-muted">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        {/* Empty state */}
-        {currentListLength === 0 && (
-          <div className="px-6 py-10 text-center text-sm text-muted">
-            No matching {activeTab} found.
+                          {payment.status}
+                        </span>
+                        {payment.status === "FAILED" && payment.failureReason && (
+                          <p className="mt-1 max-w-[200px] text-[11px] text-red-700">
+                            {payment.failureReason}
+                          </p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                        {payment.provider === "QR" &&
+                        payment.status === "PENDING" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleVerifyQr(payment)}
+                            className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+                          >
+                            Verify QR
+                          </button>
+                        ) : (
+                          <span className="text-xs text-muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
 
-        {/* Pagination */}
+        {!loading && total === 0 && (
+          <div className="px-6 py-10 text-center text-sm text-muted">
+            No matching {activeTab} in Supabase yet.
+          </div>
+        )}
+
         <div className="flex items-center justify-between border-t border-border bg-background/50 px-5 py-3 text-xs text-muted">
           <span>
             Page <span className="font-semibold text-foreground">{safePage}</span>{" "}
             of <span className="font-semibold text-foreground">{totalPages}</span>{" "}
-            ({currentListLength} records)
+            ({total} records)
           </span>
           <div className="flex items-center gap-2">
             <button

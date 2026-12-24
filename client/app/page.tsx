@@ -144,7 +144,7 @@ export default function Home() {
               </span>
 
               <h1 className="mt-3.5 text-3xl font-extrabold leading-tight tracking-tight text-foreground sm:text-[2.5rem]">
-                Balina samasya?
+                Balima samasya?
                 <br />
                 <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
                   Photo pathaunos

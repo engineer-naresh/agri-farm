@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ReactNode, useState, useSyncExternalStore } from "react";
-import { clearAuthSession } from "@/lib/auth";
+import { ReactNode, useEffect, useState } from "react";
+import { clearAuthSession, getDashboardPathForRole } from "@/lib/auth";
 import {
-  getAdminServerSnapshot,
-  getAdminStoreSnapshot,
-  parseAdminStore,
-  subscribeAdminStore,
-} from "@/lib/admin";
+  ADMIN_DATA_UPDATED_EVENT,
+  ApiError,
+  fetchAdminAnalytics,
+  fetchMeRequest,
+  logoutRequest,
+} from "@/lib/api";
 
 export type AdminNavKey = "dashboard" | "verification" | "records";
 
@@ -22,22 +23,68 @@ export function AdminShell({
 }) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [authState, setAuthState] = useState<
+    "checking" | "authorized" | "offline"
+  >("checking");
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
+  const [pendingTechCount, setPendingTechCount] = useState(0);
+  const [pendingQrCount, setPendingQrCount] = useState(0);
 
-  const rawStore = useSyncExternalStore(
-    subscribeAdminStore,
-    getAdminStoreSnapshot,
-    getAdminServerSnapshot
-  );
-  const store = parseAdminStore(rawStore);
+  useEffect(() => {
+    let active = true;
+    fetchMeRequest()
+      .then((user) => {
+        if (!active) return;
+        if (user.role !== "ADMIN") {
+          router.replace(getDashboardPathForRole(user.role));
+          return;
+        }
+        setAdminEmail(user.email);
+        setAuthState("authorized");
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (
+          err instanceof ApiError &&
+          (err.status === 401 || err.status === 403)
+        ) {
+          clearAuthSession();
+          router.replace("/login");
+          return;
+        }
+        setAuthState("offline");
+      });
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
-  const pendingTechCount = store.technicians.filter(
-    (t) => t.status === "PENDING"
-  ).length;
-  const pendingQrCount = store.payments.filter(
-    (p) => p.provider === "QR" && p.status === "PENDING"
-  ).length;
+  useEffect(() => {
+    if (authState !== "authorized") return;
+    let active = true;
 
-  function handleLogout() {
+    const loadCounts = () => {
+      fetchAdminAnalytics()
+        .then((data) => {
+          if (!active) return;
+          setPendingTechCount(data.summary.pendingVerification);
+          setPendingQrCount(data.summary.pendingQr);
+        })
+        .catch(() => {
+          // Badge refresh is best-effort
+        });
+    };
+
+    loadCounts();
+    window.addEventListener(ADMIN_DATA_UPDATED_EVENT, loadCounts);
+    return () => {
+      active = false;
+      window.removeEventListener(ADMIN_DATA_UPDATED_EVENT, loadCounts);
+    };
+  }, [authState]);
+
+  async function handleLogout() {
+    await logoutRequest();
     clearAuthSession();
     router.push("/login");
   }
@@ -173,7 +220,7 @@ export function AdminShell({
             </Link>
 
             <span className="hidden rounded-full border border-primary/25 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary lg:inline-flex">
-              Admin Operations Portal
+              Admin Operations Portal{adminEmail ? ` · ${adminEmail}` : ""}
             </span>
 
             <button
@@ -215,7 +262,30 @@ export function AdminShell({
               {sidebarContent}
             </aside>
 
-            <main className="min-w-0 px-1 py-1 sm:px-2">{children}</main>
+            <main className="min-w-0 px-1 py-1 sm:px-2">
+              {authState === "checking" ? (
+                <div className="flex min-h-[320px] items-center justify-center rounded-3xl border border-border bg-surface-solid/80 p-8 text-sm font-medium text-muted">
+                  Verifying admin session...
+                </div>
+              ) : authState === "offline" ? (
+                <div className="flex min-h-[320px] flex-col items-center justify-center rounded-3xl border border-amber-300 bg-amber-50/80 p-8 text-center">
+                  <h2 className="text-lg font-bold text-foreground">
+                    Backend server required
+                  </h2>
+                  <p className="mt-1.5 max-w-md text-sm text-muted">
+                    Could not verify your Admin session because the backend API is unreachable. Start the backend server on port 4000, then sign in.
+                  </p>
+                  <Link
+                    href="/login"
+                    className="btn-agri btn-agri-primary mt-5 px-6 py-2.5 text-sm font-semibold text-white"
+                  >
+                    Go to Login
+                  </Link>
+                </div>
+              ) : (
+                children
+              )}
+            </main>
           </div>
         </div>
       </div>

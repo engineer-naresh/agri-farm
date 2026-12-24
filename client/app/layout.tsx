@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AgriFarm — Balina Samasya? Photo Pathaunos",
+  title: "AgriFarm — Balima Samasya? Photo Pathaunos",
   description:
     "Upload a crop or livestock photo for instant AI-assisted guidance, or connect with verified agricultural technicians through scheduled consultation chat.",
 };

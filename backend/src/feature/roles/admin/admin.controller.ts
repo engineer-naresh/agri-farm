@@ -1,0 +1,853 @@
+import type { Response } from "express";
+import { QueryTypes } from "sequelize";
+import { sequelize } from "../../../config/index.js";
+import type { AuthenticatedRequest } from "../../../shared/auth.middleware.js";
+
+const VALID_TECH_STATUSES = new Set([
+  "PENDING",
+  "APPROVED",
+  "REJECTED",
+  "SUSPENDED",
+]);
+
+function getSingleParam(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function getQueryString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export async function getAdminAnalytics(
+  _req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  try {
+    const [countsRow] = await sequelize.query<{
+      farmers: string;
+      technicians: string;
+      bookings: string;
+      pending_verification: string;
+      pending_qr: string;
+      amount_collected: string;
+    }>(
+      `
+      SELECT
+        (SELECT COUNT(*) FROM users WHERE role = 'FARMER') AS farmers,
+        (SELECT COUNT(*) FROM users WHERE role = 'TECHNICIAN') AS technicians,
+        (SELECT COUNT(*) FROM bookings) AS bookings,
+        (SELECT COUNT(*) FROM technician_profiles WHERE verification_status = 'PENDING') AS pending_verification,
+        (SELECT COUNT(*) FROM payments WHERE provider = 'QR' AND status = 'PENDING') AS pending_qr,
+        (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'SUCCESS') AS amount_collected
+      `,
+      { type: QueryTypes.SELECT }
+    );
+
+    const bookingsByStatus = await sequelize.query<{
+      status: string;
+      count: string;
+    }>(
+      `SELECT status::text AS status, COUNT(*)::text AS count FROM bookings GROUP BY status`,
+      { type: QueryTypes.SELECT }
+    );
+
+    const paymentsByStatus = await sequelize.query<{
+      status: string;
+      count: string;
+    }>(
+      `SELECT status::text AS status, COUNT(*)::text AS count FROM payments GROUP BY status`,
+      { type: QueryTypes.SELECT }
+    );
+
+    const auditLogs = await sequelize.query<{
+      id: string;
+      admin_email: string | null;
+      action: string;
+      entity_type: string;
+      entity_id: string | null;
+      reason: string | null;
+      metadata: Record<string, unknown> | null;
+      created_at: Date;
+    }>(
+      `
+      SELECT
+        l.id,
+        u.email AS admin_email,
+        l.action,
+        l.entity_type,
+        l.entity_id,
+        l.reason,
+        l.metadata,
+        l.created_at
+      FROM admin_action_logs l
+      LEFT JOIN users u ON u.id = l.admin_id
+      ORDER BY l.created_at DESC
+      LIMIT 15
+      `,
+      { type: QueryTypes.SELECT }
+    );
+
+    res.status(200).json({
+      summary: {
+        farmers: Number(countsRow?.farmers ?? 0),
+        technicians: Number(countsRow?.technicians ?? 0),
+        bookings: Number(countsRow?.bookings ?? 0),
+        pendingVerification: Number(countsRow?.pending_verification ?? 0),
+        pendingQr: Number(countsRow?.pending_qr ?? 0),
+        amountCollected: Number(countsRow?.amount_collected ?? 0),
+      },
+      bookingsByStatus: bookingsByStatus.map((r) => ({
+        status: r.status,
+        count: Number(r.count),
+      })),
+      paymentsByStatus: paymentsByStatus.map((r) => ({
+        status: r.status,
+        count: Number(r.count),
+      })),
+      auditLogs: auditLogs.map((l) => ({
+        id: l.id,
+        adminEmail: l.admin_email ?? "admin",
+        action: l.action,
+        target:
+          (typeof l.metadata?.targetName === "string"
+            ? l.metadata.targetName
+            : null) ?? `${l.entity_type} ${l.entity_id ?? ""}`.trim(),
+        reason: l.reason,
+        createdAt: l.created_at,
+      })),
+    });
+  } catch (error) {
+    console.error("Admin analytics error:", error);
+    res.status(500).json({ message: "Failed to load admin analytics." });
+  }
+}
+
+export async function listAdminTechnicians(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  try {
+    const statusParam = getQueryString(req.query.status).toUpperCase();
+    const filterByStatus = VALID_TECH_STATUSES.has(statusParam);
+
+    const rows = await sequelize.query<{
+      user_id: string;
+      name: string;
+      email: string | null;
+      specialization: string;
+      experience_years: number;
+      consultation_fee: string;
+      province: string | null;
+      district: string | null;
+      verification_status: string;
+      rejection_reason: string | null;
+      created_at: Date;
+    }>(
+      `
+      SELECT
+        tp.user_id,
+        u.name,
+        u.email,
+        tp.specialization,
+        tp.experience_years,
+        tp.consultation_fee::text AS consultation_fee,
+        tp.province,
+        tp.district,
+        tp.verification_status::text AS verification_status,
+        tp.rejection_reason,
+        tp.created_at
+      FROM technician_profiles tp
+      JOIN users u ON u.id = tp.user_id
+      ${filterByStatus ? "WHERE tp.verification_status = :status" : ""}
+      ORDER BY tp.created_at DESC
+      `,
+      {
+        replacements: filterByStatus ? { status: statusParam } : {},
+        type: QueryTypes.SELECT,
+      }
+    );
+
+    const docs = await sequelize.query<{
+      id: string;
+      technician_id: string;
+      document_type: string;
+      storage_bucket: string;
+      storage_key: string;
+      mime_type: string | null;
+      size_bytes: string | null;
+    }>(
+      `
+      SELECT id, technician_id, document_type, storage_bucket, storage_key, mime_type, size_bytes::text AS size_bytes
+      FROM technician_documents
+      ORDER BY created_at DESC
+      `,
+      { type: QueryTypes.SELECT }
+    );
+
+    const statusCounts = await sequelize.query<{
+      status: string;
+      count: string;
+    }>(
+      `SELECT verification_status::text AS status, COUNT(*)::text AS count FROM technician_profiles GROUP BY verification_status`,
+      { type: QueryTypes.SELECT }
+    );
+
+    const docsByTech = new Map<string, typeof docs>();
+    for (const d of docs) {
+      const list = docsByTech.get(d.technician_id) ?? [];
+      list.push(d);
+      docsByTech.set(d.technician_id, list);
+    }
+
+    const counts: Record<string, number> = {
+      PENDING: 0,
+      APPROVED: 0,
+      REJECTED: 0,
+      SUSPENDED: 0,
+    };
+    for (const c of statusCounts) {
+      counts[c.status] = Number(c.count);
+    }
+
+    res.status(200).json({
+      counts,
+      technicians: rows.map((r) => ({
+        id: r.user_id,
+        name: r.name,
+        email: r.email ?? "",
+        specialization: r.specialization,
+        experienceYears: r.experience_years,
+        consultationFee: Number(r.consultation_fee),
+        province: r.province ?? "",
+        district: r.district ?? "",
+        status: r.verification_status,
+        lastReason: r.rejection_reason,
+        submittedAt: r.created_at,
+        documents: (docsByTech.get(r.user_id) ?? []).map((doc) => ({
+          id: doc.id,
+          name: doc.storage_key.split("/").pop() ?? doc.document_type,
+          docType: doc.document_type,
+          sizeBytes: doc.size_bytes ? Number(doc.size_bytes) : null,
+          bucket: doc.storage_bucket,
+        })),
+      })),
+    });
+  } catch (error) {
+    console.error("Admin list technicians error:", error);
+    res.status(500).json({ message: "Failed to load technicians." });
+  }
+}
+
+export async function updateTechnicianStatus(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.auth?.sub;
+  const techId = getSingleParam(req.params.id);
+  const body = req.body as { status?: unknown; reason?: unknown } | undefined;
+  const nextStatus = typeof body?.status === "string" ? body.status.toUpperCase() : "";
+  const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+
+  if (!adminId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!VALID_TECH_STATUSES.has(nextStatus) || nextStatus === "PENDING") {
+    res.status(400).json({ message: "Status must be APPROVED, REJECTED, or SUSPENDED." });
+    return;
+  }
+  if ((nextStatus === "REJECTED" || nextStatus === "SUSPENDED") && !reason) {
+    res.status(400).json({ message: "A reason is required to reject or suspend a technician." });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [existing] = await sequelize.query<{ user_id: string; name: string }>(
+      `
+      SELECT tp.user_id, u.name
+      FROM technician_profiles tp
+      JOIN users u ON u.id = tp.user_id
+      WHERE tp.user_id = :techId
+      FOR UPDATE
+      `,
+      { replacements: { techId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!existing) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Technician profile not found." });
+      return;
+    }
+
+    await sequelize.query(
+      `
+      UPDATE technician_profiles
+      SET verification_status = :nextStatus,
+          reviewed_by = :adminId,
+          reviewed_at = NOW(),
+          rejection_reason = :reason,
+          updated_at = NOW()
+      WHERE user_id = :techId
+      `,
+      {
+        replacements: {
+          nextStatus,
+          adminId,
+          reason: reason || null,
+          techId,
+        },
+        transaction,
+      }
+    );
+
+    const action =
+      nextStatus === "APPROVED"
+        ? "APPROVE_TECHNICIAN"
+        : nextStatus === "REJECTED"
+          ? "REJECT_TECHNICIAN"
+          : "SUSPEND_TECHNICIAN";
+
+    await sequelize.query(
+      `
+      INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, reason, metadata, created_at)
+      VALUES (gen_random_uuid(), :adminId, :action, 'TECHNICIAN', :techId, :reason, CAST(:metadata AS jsonb), NOW())
+      `,
+      {
+        replacements: {
+          adminId,
+          action,
+          techId,
+          reason: reason || null,
+          metadata: JSON.stringify({ targetName: existing.name, nextStatus }),
+        },
+        transaction,
+      }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO notifications (id, user_id, type, title, body, channel, status, related_entity_type, related_entity_id, created_at)
+      VALUES (gen_random_uuid(), :techId, :action, :title, :body, 'IN_APP', 'PENDING', 'TECHNICIAN', :techId, NOW())
+      `,
+      {
+        replacements: {
+          techId,
+          action,
+          title: `Technician application ${nextStatus.toLowerCase()}`,
+          body: reason || `Your technician profile status is now ${nextStatus}.`,
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(200).json({ message: `Technician updated to ${nextStatus}.`, status: nextStatus });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Update technician status error:", error);
+    res.status(500).json({ message: "Failed to update technician status." });
+  }
+}
+
+export async function listAdminUsers(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  try {
+    const search = getQueryString(req.query.search).toLowerCase();
+    const status = getQueryString(req.query.status).toUpperCase();
+    const page = Math.max(1, Number.parseInt(getQueryString(req.query.page) || "1", 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(getQueryString(req.query.limit) || "5", 10) || 5));
+    const offset = (page - 1) * limit;
+
+    const whereClauses: string[] = [];
+    const replacements: Record<string, unknown> = { limit, offset };
+
+    if (status === "ACTIVE") whereClauses.push("u.is_active = true");
+    if (status === "INACTIVE") whereClauses.push("u.is_active = false");
+    if (search) {
+      whereClauses.push(
+        "(LOWER(u.name) LIKE :q OR LOWER(COALESCE(u.email, '')) LIKE :q OR LOWER(u.role::text) LIKE :q)"
+      );
+      replacements.q = `%${search}%`;
+    }
+
+    const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+    const [totalRow] = await sequelize.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM users u ${whereSql}`,
+      { replacements, type: QueryTypes.SELECT }
+    );
+
+    const rows = await sequelize.query<{
+      id: string;
+      name: string;
+      email: string | null;
+      phone: string | null;
+      role: string;
+      is_active: boolean;
+      created_at: Date;
+      district: string | null;
+    }>(
+      `
+      SELECT
+        u.id,
+        u.name,
+        u.email,
+        u.phone,
+        u.role::text AS role,
+        u.is_active,
+        u.created_at,
+        COALESCE(fp.district, tp.district, '') AS district
+      FROM users u
+      LEFT JOIN farmer_profiles fp ON fp.user_id = u.id
+      LEFT JOIN technician_profiles tp ON tp.user_id = u.id
+      ${whereSql}
+      ORDER BY u.created_at DESC
+      LIMIT :limit OFFSET :offset
+      `,
+      { replacements, type: QueryTypes.SELECT }
+    );
+
+    res.status(200).json({
+      total: Number(totalRow?.count ?? 0),
+      page,
+      limit,
+      users: rows.map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email ?? "",
+        phone: u.phone ?? "—",
+        role: u.role,
+        district: u.district || "—",
+        isActive: u.is_active,
+        joinedAt: u.created_at,
+      })),
+    });
+  } catch (error) {
+    console.error("Admin list users error:", error);
+    res.status(500).json({ message: "Failed to load users." });
+  }
+}
+
+export async function toggleAdminUserActive(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.auth?.sub;
+  const userId = getSingleParam(req.params.id);
+  const body = req.body as { isActive?: unknown } | undefined;
+  const isActive = typeof body?.isActive === "boolean" ? body.isActive : null;
+
+  if (!adminId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (isActive === null) {
+    res.status(400).json({ message: "isActive boolean is required." });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [target] = await sequelize.query<{ id: string; name: string; role: string }>(
+      `SELECT id, name, role::text AS role FROM users WHERE id = :userId FOR UPDATE`,
+      { replacements: { userId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!target) {
+      await transaction.rollback();
+      res.status(404).json({ message: "User not found." });
+      return;
+    }
+    if (target.role === "ADMIN") {
+      await transaction.rollback();
+      res.status(403).json({ message: "Cannot deactivate an ADMIN account." });
+      return;
+    }
+
+    await sequelize.query(
+      `UPDATE users SET is_active = :isActive, updated_at = NOW() WHERE id = :userId`,
+      { replacements: { isActive, userId }, transaction }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, metadata, created_at)
+      VALUES (gen_random_uuid(), :adminId, :action, 'USER', :userId, CAST(:metadata AS jsonb), NOW())
+      `,
+      {
+        replacements: {
+          adminId,
+          action: isActive ? "REACTIVATE_USER" : "DEACTIVATE_USER",
+          userId,
+          metadata: JSON.stringify({ targetName: target.name }),
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(200).json({ id: userId, isActive });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Toggle user active error:", error);
+    res.status(500).json({ message: "Failed to update user status." });
+  }
+}
+
+export async function listAdminBookings(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  try {
+    const search = getQueryString(req.query.search).toLowerCase();
+    const status = getQueryString(req.query.status).toUpperCase();
+    const page = Math.max(1, Number.parseInt(getQueryString(req.query.page) || "1", 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(getQueryString(req.query.limit) || "5", 10) || 5));
+    const offset = (page - 1) * limit;
+
+    const whereClauses: string[] = [];
+    const replacements: Record<string, unknown> = { limit, offset };
+
+    if (status && status !== "ALL") {
+      whereClauses.push("b.status = :status");
+      replacements.status = status;
+    }
+    if (search) {
+      whereClauses.push(
+        "(LOWER(f.name) LIKE :q OR LOWER(t.name) LIKE :q OR LOWER(COALESCE(c.name, '')) LIKE :q OR b.id::text LIKE :q)"
+      );
+      replacements.q = `%${search}%`;
+    }
+
+    const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+    const [totalRow] = await sequelize.query<{ count: string }>(
+      `
+      SELECT COUNT(*)::text AS count
+      FROM bookings b
+      JOIN users f ON f.id = b.farmer_id
+      JOIN users t ON t.id = b.technician_id
+      LEFT JOIN ai_requests ar ON ar.id = b.ai_request_id
+      LEFT JOIN crops c ON c.id = ar.crop_id
+      ${whereSql}
+      `,
+      { replacements, type: QueryTypes.SELECT }
+    );
+
+    const rows = await sequelize.query<{
+      id: string;
+      farmer_name: string;
+      technician_name: string;
+      crop_name: string | null;
+      scheduled_start_at: Date;
+      consultation_fee_snapshot: string;
+      status: string;
+      farmer_note: string | null;
+    }>(
+      `
+      SELECT
+        b.id,
+        f.name AS farmer_name,
+        t.name AS technician_name,
+        c.name AS crop_name,
+        b.scheduled_start_at,
+        b.consultation_fee_snapshot::text AS consultation_fee_snapshot,
+        b.status::text AS status,
+        b.farmer_note
+      FROM bookings b
+      JOIN users f ON f.id = b.farmer_id
+      JOIN users t ON t.id = b.technician_id
+      LEFT JOIN ai_requests ar ON ar.id = b.ai_request_id
+      LEFT JOIN crops c ON c.id = ar.crop_id
+      ${whereSql}
+      ORDER BY b.created_at DESC
+      LIMIT :limit OFFSET :offset
+      `,
+      { replacements, type: QueryTypes.SELECT }
+    );
+
+    res.status(200).json({
+      total: Number(totalRow?.count ?? 0),
+      page,
+      limit,
+      bookings: rows.map((b) => ({
+        id: b.id,
+        farmerName: b.farmer_name,
+        technicianName: b.technician_name,
+        crop: b.crop_name ?? "General",
+        scheduledDate: b.scheduled_start_at,
+        totalFee: Number(b.consultation_fee_snapshot),
+        status: b.status,
+        disputeNote: b.status === "DISPUTED" ? b.farmer_note : null,
+      })),
+    });
+  } catch (error) {
+    console.error("Admin list bookings error:", error);
+    res.status(500).json({ message: "Failed to load bookings." });
+  }
+}
+
+export async function resolveBookingDispute(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.auth?.sub;
+  const bookingId = getSingleParam(req.params.id);
+  const body = req.body as { reason?: unknown } | undefined;
+  const reason = typeof body?.reason === "string" && body.reason.trim()
+    ? body.reason.trim()
+    : "Dispute reviewed and resolved by admin.";
+
+  if (!adminId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [booking] = await sequelize.query<{ id: string; status: string }>(
+      `SELECT id, status::text AS status FROM bookings WHERE id = :bookingId FOR UPDATE`,
+      { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!booking) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Booking not found." });
+      return;
+    }
+    if (booking.status !== "DISPUTED") {
+      await transaction.rollback();
+      res.status(400).json({ message: "Only DISPUTED bookings can be resolved." });
+      return;
+    }
+
+    await sequelize.query(
+      `UPDATE bookings SET status = 'COMPLETED', completed_at = COALESCE(completed_at, NOW()), updated_at = NOW() WHERE id = :bookingId`,
+      { replacements: { bookingId }, transaction }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, reason, metadata, created_at)
+      VALUES (gen_random_uuid(), :adminId, 'RESOLVE_DISPUTE', 'BOOKING', :bookingId, :reason, CAST(:metadata AS jsonb), NOW())
+      `,
+      {
+        replacements: {
+          adminId,
+          bookingId,
+          reason,
+          metadata: JSON.stringify({ targetName: `Booking ${bookingId.slice(0, 8)}` }),
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(200).json({ id: bookingId, status: "COMPLETED" });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Resolve dispute error:", error);
+    res.status(500).json({ message: "Failed to resolve dispute." });
+  }
+}
+
+export async function listAdminPayments(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  try {
+    const search = getQueryString(req.query.search).toLowerCase();
+    const status = getQueryString(req.query.status).toUpperCase();
+    const page = Math.max(1, Number.parseInt(getQueryString(req.query.page) || "1", 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(getQueryString(req.query.limit) || "5", 10) || 5));
+    const offset = (page - 1) * limit;
+
+    const whereClauses: string[] = [];
+    const replacements: Record<string, unknown> = { limit, offset };
+
+    if (status && status !== "ALL") {
+      whereClauses.push("p.status = :status");
+      replacements.status = status;
+    }
+    if (search) {
+      whereClauses.push(
+        "(LOWER(f.name) LIKE :q OR LOWER(p.provider::text) LIKE :q OR LOWER(COALESCE(p.transaction_id, '')) LIKE :q OR p.id::text LIKE :q OR p.booking_id::text LIKE :q)"
+      );
+      replacements.q = `%${search}%`;
+    }
+
+    const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+    const [totalRow] = await sequelize.query<{ count: string }>(
+      `
+      SELECT COUNT(*)::text AS count
+      FROM payments p
+      JOIN bookings b ON b.id = p.booking_id
+      JOIN users f ON f.id = b.farmer_id
+      ${whereSql}
+      `,
+      { replacements, type: QueryTypes.SELECT }
+    );
+
+    const rows = await sequelize.query<{
+      id: string;
+      booking_id: string;
+      farmer_name: string;
+      payment_type: string;
+      provider: string;
+      amount: string;
+      transaction_id: string | null;
+      idempotency_key: string;
+      status: string;
+      failure_reason: string | null;
+      created_at: Date;
+    }>(
+      `
+      SELECT
+        p.id,
+        p.booking_id,
+        f.name AS farmer_name,
+        p.payment_type::text AS payment_type,
+        p.provider::text AS provider,
+        p.amount::text AS amount,
+        p.transaction_id,
+        p.idempotency_key,
+        p.status::text AS status,
+        p.failure_reason,
+        p.created_at
+      FROM payments p
+      JOIN bookings b ON b.id = p.booking_id
+      JOIN users f ON f.id = b.farmer_id
+      ${whereSql}
+      ORDER BY p.created_at DESC
+      LIMIT :limit OFFSET :offset
+      `,
+      { replacements, type: QueryTypes.SELECT }
+    );
+
+    res.status(200).json({
+      total: Number(totalRow?.count ?? 0),
+      page,
+      limit,
+      payments: rows.map((p) => ({
+        id: p.id,
+        bookingId: p.booking_id,
+        farmerName: p.farmer_name,
+        paymentType: p.payment_type,
+        provider: p.provider,
+        amount: Number(p.amount),
+        referenceId: p.transaction_id ?? p.idempotency_key,
+        status: p.status,
+        failureReason: p.failure_reason,
+        createdAt: p.created_at,
+      })),
+    });
+  } catch (error) {
+    console.error("Admin list payments error:", error);
+    res.status(500).json({ message: "Failed to load payments." });
+  }
+}
+
+export async function verifyQrPayment(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.auth?.sub;
+  const paymentId = getSingleParam(req.params.id);
+
+  if (!adminId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [payment] = await sequelize.query<{
+      id: string;
+      booking_id: string;
+      payment_type: string;
+      provider: string;
+      status: string;
+      amount: string;
+      transaction_id: string | null;
+      farmer_id: string;
+      technician_id: string;
+    }>(
+      `
+      SELECT p.id, p.booking_id, p.payment_type::text AS payment_type, p.provider::text AS provider,
+             p.status::text AS status, p.amount::text AS amount, p.transaction_id,
+             b.farmer_id, b.technician_id
+      FROM payments p
+      JOIN bookings b ON b.id = p.booking_id
+      WHERE p.id = :paymentId
+      FOR UPDATE
+      `,
+      { replacements: { paymentId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!payment) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Payment not found." });
+      return;
+    }
+    if (payment.provider !== "QR" || payment.status !== "PENDING") {
+      await transaction.rollback();
+      res.status(400).json({ message: "Only PENDING QR payments can be manually verified." });
+      return;
+    }
+
+    await sequelize.query(
+      `UPDATE payments SET status = 'SUCCESS', verified_at = NOW(), updated_at = NOW() WHERE id = :paymentId`,
+      { replacements: { paymentId }, transaction }
+    );
+
+    if (payment.payment_type === "ADVANCE") {
+      await sequelize.query(
+        `UPDATE bookings SET status = 'CONFIRMED', updated_at = NOW() WHERE id = :bookingId AND status = 'ACCEPTED_AWAITING_ADVANCE'`,
+        { replacements: { bookingId: payment.booking_id }, transaction }
+      );
+      await sequelize.query(
+        `
+        INSERT INTO chat_rooms (id, booking_id, created_at)
+        VALUES (gen_random_uuid(), :bookingId, NOW())
+        ON CONFLICT (booking_id) DO NOTHING
+        `,
+        { replacements: { bookingId: payment.booking_id }, transaction }
+      );
+    }
+
+    await sequelize.query(
+      `
+      INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, reason, metadata, created_at)
+      VALUES (gen_random_uuid(), :adminId, 'VERIFY_QR_PAYMENT', 'PAYMENT', :paymentId, 'Confirmed funds received in account.', CAST(:metadata AS jsonb), NOW())
+      `,
+      {
+        replacements: {
+          adminId,
+          paymentId,
+          metadata: JSON.stringify({
+            targetName: `QR Rs ${payment.amount} (${payment.payment_type})`,
+            bookingId: payment.booking_id,
+            referenceId: payment.transaction_id,
+          }),
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(200).json({
+      id: paymentId,
+      status: "SUCCESS",
+      paymentType: payment.payment_type,
+      bookingId: payment.booking_id,
+    });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Verify QR payment error:", error);
+    res.status(500).json({ message: "Failed to verify QR payment." });
+  }
+}

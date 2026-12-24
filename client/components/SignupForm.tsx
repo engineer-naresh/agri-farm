@@ -8,6 +8,7 @@ import {
   PendingDiagnosisDraft,
   savePendingSignup,
 } from "@/lib/auth";
+import { ApiError, registerRequest } from "@/lib/api";
 
 const GMAIL_REGEX = /^[^\s@]+@gmail\.com$/i;
 const NEPAL_PHONE_REGEX = /^\+977-?\d{10}$/;
@@ -58,7 +59,7 @@ export function SignupForm() {
   );
   const pendingDraft = parseDraft(rawDraft);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setStatusMessage(null);
@@ -82,15 +83,32 @@ export function SignupForm() {
       return;
     }
 
-    savePendingSignup({
-      email: normalizedEmail,
-      phone: compactPhone,
-      role: isTechnician ? "TECHNICIAN" : "FARMER",
-      sentAt: new Date().toISOString(),
-    });
-
+    const role = isTechnician ? "TECHNICIAN" : "FARMER";
     setIsSubmitting(true);
-    router.push("/verify-otp");
+    try {
+      await registerRequest({
+        email: normalizedEmail,
+        password,
+        phone: compactPhone,
+        role,
+      });
+
+      savePendingSignup({
+        email: normalizedEmail,
+        phone: compactPhone,
+        role,
+        sentAt: new Date().toISOString(),
+      });
+
+      router.push("/verify-otp");
+    } catch (err) {
+      setIsSubmitting(false);
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError("Could not reach the backend server. Please try again.");
+      }
+    }
   }
 
   function handleGoogleSignup() {

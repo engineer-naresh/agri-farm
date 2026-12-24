@@ -4,11 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import {
-  UserRole,
-  getAuthSession,
   getDashboardPathForRole,
   saveAuthSession,
 } from "@/lib/auth";
+import { ApiError, loginRequest } from "@/lib/api";
 
 const GMAIL_REGEX = /^[^\s@]+@gmail\.com$/i;
 
@@ -21,7 +20,7 @@ export function LoginForm() {
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setInfoMessage(null);
@@ -40,17 +39,21 @@ export function LoginForm() {
       return;
     }
 
-    // Until POST /api/v1/auth/login returns the server-verified role,
-    // preserve any role already chosen during onboarding for this email.
-    const existing = getAuthSession();
-    const resolvedRole: UserRole =
-      existing && existing.email.toLowerCase() === normalizedEmail
-        ? existing.role
-        : "FARMER";
-
-    saveAuthSession({ email: normalizedEmail, role: resolvedRole });
     setIsSubmitting(true);
-    router.push(getDashboardPathForRole(resolvedRole));
+    try {
+      const user = await loginRequest(normalizedEmail, password);
+      saveAuthSession({ email: user.email, role: user.role });
+      router.push(getDashboardPathForRole(user.role));
+    } catch (err) {
+      setIsSubmitting(false);
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError(
+          "Could not reach the backend server. Make sure the backend is running on port 4000."
+        );
+      }
+    }
   }
 
   function handleGoogleLogin() {

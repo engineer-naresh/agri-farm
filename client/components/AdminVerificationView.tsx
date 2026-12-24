@@ -1,16 +1,14 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
-import { getAuthSession } from "@/lib/auth";
+import { useEffect, useState } from "react";
 import {
-  AdminTechStatus,
-  createAuditEntry,
-  getAdminServerSnapshot,
-  getAdminStoreSnapshot,
-  parseAdminStore,
-  saveAdminStore,
-  subscribeAdminStore,
-} from "@/lib/admin";
+  AdminTechApiItem,
+  ApiError,
+  fetchAdminTechnicians,
+  updateAdminTechnicianStatus,
+} from "@/lib/api";
+
+type AdminTechStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED";
 
 const STATUS_TABS: Array<{ key: AdminTechStatus; label: string }> = [
   { key: "PENDING", label: "Pending" },
@@ -26,25 +24,55 @@ const STATUS_BADGE: Record<AdminTechStatus, string> = {
   SUSPENDED: "border-orange-300 bg-orange-50 text-orange-800",
 };
 
-export function AdminVerificationView() {
-  const rawStore = useSyncExternalStore(
-    subscribeAdminStore,
-    getAdminStoreSnapshot,
-    getAdminServerSnapshot
-  );
-  const store = parseAdminStore(rawStore);
+function formatBytes(bytes: number | null): string {
+  if (!bytes) return "—";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
+export function AdminVerificationView() {
   const [activeTab, setActiveTab] = useState<AdminTechStatus>("PENDING");
+  const [technicians, setTechnicians] = useState<AdminTechApiItem[]>([]);
+  const [counts, setCounts] = useState<Record<string, number>>({
+    PENDING: 0,
+    APPROVED: 0,
+    REJECTED: 0,
+    SUSPENDED: 0,
+  });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const list = store.technicians.filter((t) => t.status === activeTab);
+  useEffect(() => {
+    let active = true;
+    fetchAdminTechnicians(activeTab)
+      .then((res) => {
+        if (!active) return;
+        setTechnicians(res.technicians);
+        setCounts(res.counts);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof ApiError ? err.message : "Failed to load technicians."
+        );
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab, reloadKey]);
+
   const selectedTech =
-    list.find((t) => t.id === selectedId) ?? list[0] ?? null;
+    technicians.find((t) => t.id === selectedId) ?? technicians[0] ?? null;
 
-  function applyDecision(nextStatus: AdminTechStatus) {
+  async function applyDecision(
+    nextStatus: "APPROVED" | "REJECTED" | "SUSPENDED"
+  ) {
     if (!selectedTech) return;
     setError(null);
     setFeedback(null);
@@ -60,42 +88,24 @@ export function AdminVerificationView() {
       return;
     }
 
-    const adminEmail = getAuthSession()?.email ?? "admin@gmail.com";
-    const actionLabel =
-      nextStatus === "APPROVED"
-        ? "APPROVE_TECHNICIAN"
-        : nextStatus === "REJECTED"
-          ? "REJECT_TECHNICIAN"
-          : "SUSPEND_TECHNICIAN";
-
-    const updatedStore = {
-      ...store,
-      technicians: store.technicians.map((tech) =>
-        tech.id === selectedTech.id
-          ? {
-              ...tech,
-              status: nextStatus,
-              lastReason: trimmedReason || "Approved by admin.",
-            }
-          : tech
-      ),
-      auditLogs: [
-        createAuditEntry(
-          adminEmail,
-          actionLabel,
-          selectedTech.name,
-          trimmedReason || "Approved by admin."
-        ),
-        ...store.auditLogs,
-      ],
-    };
-
-    saveAdminStore(updatedStore);
-    setReason("");
-    setSelectedId(null);
-    setFeedback(
-      `${selectedTech.name} moved to ${nextStatus}. Technician notified and action recorded in Admin Audit Log.`
-    );
+    try {
+      await updateAdminTechnicianStatus(
+        selectedTech.id,
+        nextStatus,
+        trimmedReason
+      );
+      setReason("");
+      setSelectedId(null);
+      setFeedback(
+        `${selectedTech.name} moved to ${nextStatus}. Notification created and logged in admin_action_logs.`
+      );
+      setLoading(true);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to update status."
+      );
+    }
   }
 
   return (
@@ -105,20 +115,17 @@ export function AdminVerificationView() {
           Technician Verification
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Review applicant details and private KYC documents. Every action is logged in the audit trail.
+          Live records from Supabase <code className="font-mono text-xs">technician_profiles</code> and private <code className="font-mono text-xs">technician_documents</code>.
         </p>
       </div>
 
-      {/* 4 Status Tabs: Pending (default) | Approved | Rejected | Suspended */}
+      {/* 4 Status Tabs */}
       <div
         role="tablist"
         aria-label="Technician verification status"
         className="flex flex-wrap gap-2.5"
       >
         {STATUS_TABS.map((tab) => {
-          const count = store.technicians.filter(
-            (t) => t.status === tab.key
-          ).length;
           const isActive = activeTab === tab.key;
           return (
             <button
@@ -132,6 +139,7 @@ export function AdminVerificationView() {
                 setError(null);
                 setFeedback(null);
                 setReason("");
+                setLoading(true);
               }}
               className={`btn-agri inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold ${
                 isActive
@@ -147,7 +155,7 @@ export function AdminVerificationView() {
                     : "bg-surface-tint text-primary"
                 }`}
               >
-                {count}
+                {counts[tab.key] ?? 0}
               </span>
             </button>
           );
@@ -163,16 +171,18 @@ export function AdminVerificationView() {
         </p>
       )}
 
-      {/* 2-Column Split: Left Applicant List | Right Review Panel */}
-      {list.length === 0 ? (
+      {loading ? (
+        <div className="h-64 animate-pulse rounded-3xl bg-surface-tint" />
+      ) : technicians.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center text-sm text-muted">
-          No technicians in <span className="font-semibold text-foreground">{activeTab}</span> status.
+          No technicians in{" "}
+          <span className="font-semibold text-foreground">{activeTab}</span>{" "}
+          status in Supabase.
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[290px_1fr]">
-          {/* Left Applicant List */}
           <div className="space-y-2.5">
-            {list.map((tech) => {
+            {technicians.map((tech) => {
               const isSelected = selectedTech?.id === tech.id;
               return (
                 <button
@@ -195,7 +205,7 @@ export function AdminVerificationView() {
                     {tech.specialization}
                   </p>
                   <p className="mt-1 text-xs text-muted">
-                    {tech.district} · {tech.experienceYears} yrs ·{" "}
+                    {tech.district || "—"} · {tech.experienceYears} yrs ·{" "}
                     {tech.documents.length} docs
                   </p>
                 </button>
@@ -203,7 +213,6 @@ export function AdminVerificationView() {
             })}
           </div>
 
-          {/* Right Applicant Review Panel */}
           {selectedTech && (
             <section className="space-y-5 rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
@@ -211,9 +220,7 @@ export function AdminVerificationView() {
                   <h2 className="text-xl font-extrabold text-foreground">
                     {selectedTech.name}
                   </h2>
-                  <p className="text-xs text-muted">
-                    {selectedTech.email} · Submitted {selectedTech.submittedAt}
-                  </p>
+                  <p className="text-xs text-muted">{selectedTech.email}</p>
                 </div>
                 <span
                   className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold ${STATUS_BADGE[selectedTech.status]}`}
@@ -222,7 +229,6 @@ export function AdminVerificationView() {
                 </span>
               </div>
 
-              {/* Details Grid (no bio field per V1 OpenSpec) */}
               <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <div className="rounded-2xl border border-border bg-background/60 p-3.5">
                   <dt className="text-xs font-semibold text-muted">Specialization</dt>
@@ -245,7 +251,8 @@ export function AdminVerificationView() {
                 <div className="rounded-2xl border border-border bg-background/60 p-3.5">
                   <dt className="text-xs font-semibold text-muted">Location</dt>
                   <dd className="mt-0.5 font-semibold text-foreground">
-                    {selectedTech.district}, {selectedTech.province}
+                    {selectedTech.district || "—"}
+                    {selectedTech.province ? `, ${selectedTech.province}` : ""}
                   </dd>
                 </div>
               </dl>
@@ -257,37 +264,34 @@ export function AdminVerificationView() {
                 </div>
               )}
 
-              {/* Private Documents */}
               <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-muted">
-                    Private Verification Documents
-                  </h3>
-                  <span className="text-[11px] font-medium text-primary">
-                    Admin only · Signed URLs
-                  </span>
-                </div>
-                <ul className="space-y-2">
-                  {selectedTech.documents.map((doc) => (
-                    <li
-                      key={doc.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-background/70 px-4 py-3 text-xs"
-                    >
-                      <div>
-                        <p className="font-semibold text-foreground">{doc.name}</p>
-                        <p className="text-muted">
-                          {doc.docType} · {doc.sizeLabel}
-                        </p>
-                      </div>
-                      <span className="rounded-full border border-primary/25 bg-surface-tint px-3 py-1 font-semibold text-primary">
-                        Private Preview
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">
+                  Private Verification Documents
+                </h3>
+                {selectedTech.documents.length === 0 ? (
+                  <p className="text-xs text-muted">No documents uploaded yet.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {selectedTech.documents.map((doc) => (
+                      <li
+                        key={doc.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-background/70 px-4 py-3 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-foreground">{doc.name}</p>
+                          <p className="text-muted">
+                            {doc.docType} · {formatBytes(doc.sizeBytes)}
+                          </p>
+                        </div>
+                        <span className="rounded-full border border-primary/25 bg-surface-tint px-3 py-1 font-semibold text-primary">
+                          Private ({doc.bucket})
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
-              {/* Reason Input */}
               <div>
                 <label
                   htmlFor="admin-decision-reason"
@@ -317,7 +321,6 @@ export function AdminVerificationView() {
                 </p>
               )}
 
-              {/* Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 {selectedTech.status !== "APPROVED" && (
                   <button

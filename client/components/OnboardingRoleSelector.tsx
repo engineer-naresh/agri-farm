@@ -9,6 +9,7 @@ import {
   getDashboardPathForRole,
   saveAuthSession,
 } from "@/lib/auth";
+import { ApiError, onboardingRoleRequest } from "@/lib/api";
 
 type OnboardingRole = "FARMER" | "TECHNICIAN";
 
@@ -105,24 +106,33 @@ export function OnboardingRoleSelector() {
 
   const [manualRole, setManualRole] = useState<OnboardingRole | null>(null);
   const [isContinuing, setIsContinuing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const selectedRole: OnboardingRole =
     manualRole ?? pendingSignup?.role ?? "FARMER";
 
-  function handleContinue() {
-    saveAuthSession({
-      email: pendingSignup?.email ?? "user@gmail.com",
-      role: selectedRole,
-    });
-    clearPendingSignup();
+  async function handleContinue() {
+    setError(null);
     setIsContinuing(true);
-    router.push(
-      selectedRole === "FARMER"
-        ? "/dashboard/farmer/profile"
-        : selectedRole === "TECHNICIAN"
-          ? "/dashboard/technician/verification"
-          : getDashboardPathForRole(selectedRole)
-    );
+    try {
+      const user = await onboardingRoleRequest(selectedRole);
+      saveAuthSession({ email: user.email, role: user.role });
+      clearPendingSignup();
+      router.push(
+        user.role === "FARMER"
+          ? "/dashboard/farmer/profile"
+          : user.role === "TECHNICIAN"
+            ? "/dashboard/technician/verification"
+            : getDashboardPathForRole(user.role)
+      );
+    } catch (err) {
+      setIsContinuing(false);
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not save role. Please make sure you are signed in."
+      );
+    }
   }
 
   return (
@@ -226,7 +236,15 @@ export function OnboardingRoleSelector() {
       </div>
 
       {/* Full-width Continue CTA bar matching wireframe */}
-      <div className="mt-8 w-full max-w-3xl">
+      <div className="mt-8 w-full max-w-3xl space-y-3">
+        {error && (
+          <p
+            role="alert"
+            className="animate-pop-in rounded-2xl border border-red-200 bg-red-50 px-4 py-2.5 text-center text-xs font-medium text-red-700"
+          >
+            {error}
+          </p>
+        )}
         <button
           type="button"
           onClick={handleContinue}

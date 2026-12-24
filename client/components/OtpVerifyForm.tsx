@@ -16,6 +16,7 @@ import {
   PendingSignupDraft,
   maskNepalPhone,
 } from "@/lib/auth";
+import { ApiError, resendOtpRequest, verifyOtpRequest } from "@/lib/api";
 
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -161,18 +162,24 @@ export function OtpVerifyForm() {
     focusIndex(Math.min(pasted.length, OTP_LENGTH - 1));
   }
 
-  function handleResend() {
-    if (secondsLeft > 0) return;
-    setDigits(Array(OTP_LENGTH).fill(""));
+  async function handleResend() {
+    if (secondsLeft > 0 || !pendingSignup?.email) return;
     setError(null);
-    setSecondsLeft(RESEND_COOLDOWN_SECONDS);
-    setInfoMessage(
-      "A new 6-digit verification code has been requested. (Connect /api/v1/auth/otp/request to send live SMS.)"
-    );
-    focusIndex(0);
+    setInfoMessage(null);
+    try {
+      await resendOtpRequest(pendingSignup.email);
+      setDigits(Array(OTP_LENGTH).fill(""));
+      setSecondsLeft(RESEND_COOLDOWN_SECONDS);
+      setInfoMessage(
+        "A new 6-digit verification code has been generated. Check the backend terminal in dev mode."
+      );
+      focusIndex(0);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to resend OTP.");
+    }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setInfoMessage(null);
@@ -181,9 +188,19 @@ export function OtpVerifyForm() {
       setError("Please enter all 6 digits of your verification code.");
       return;
     }
+    if (!pendingSignup?.email) {
+      setError("Signup session missing. Please sign up again.");
+      return;
+    }
 
     setIsVerifying(true);
-    router.push("/onboarding");
+    try {
+      await verifyOtpRequest({ email: pendingSignup.email, code });
+      router.push("/onboarding");
+    } catch (err) {
+      setIsVerifying(false);
+      setError(err instanceof ApiError ? err.message : "Verification failed.");
+    }
   }
 
   const formattedTimer = `00:${String(secondsLeft).padStart(2, "0")}`;
