@@ -1,45 +1,18 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import {
-  DIAGNOSES_KEY,
-  DiagnosisRecord,
-  DiagnosisSeverity,
-  approveDiagnosis,
-  getStructuredDiagnosisFields,
-} from "@/lib/farmer";
-
-function subscribeStorage(callback: () => void) {
-  window.addEventListener("storage", callback);
-  return () => window.removeEventListener("storage", callback);
-}
-
-function getDiagnosesSnapshot(): string {
-  try {
-    return window.localStorage.getItem(DIAGNOSES_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
-
-function getServerSnapshot(): string {
-  return "[]";
-}
-
-function parseDiagnoses(raw: string): DiagnosisRecord[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as DiagnosisRecord[]) : [];
-  } catch {
-    return [];
-  }
-}
+  AiRequestApiItem,
+  ApiError,
+  approveAiRequestApi,
+  fetchAiRequestById,
+  fetchMyAiRequests,
+} from "@/lib/api";
 
 const SEVERITY_STYLES: Record<
-  DiagnosisSeverity,
+  AiRequestApiItem["severity"],
   { badge: string; label: string }
 > = {
   LOW: {
@@ -58,6 +31,10 @@ const SEVERITY_STYLES: Record<
     badge: "border-red-300 bg-red-50 text-red-700",
     label: "Critical",
   },
+  UNKNOWN: {
+    badge: "border-border bg-background text-muted",
+    label: "Unknown",
+  },
 };
 
 export function FarmerAiResponseView() {
@@ -65,19 +42,68 @@ export function FarmerAiResponseView() {
   const searchParams = useSearchParams();
   const requestedId = searchParams.get("id");
 
-  const rawDiagnoses = useSyncExternalStore(
-    subscribeStorage,
-    getDiagnosesSnapshot,
-    getServerSnapshot
-  );
-  const diagnoses = parseDiagnoses(rawDiagnoses);
-
-  const record: DiagnosisRecord | null = requestedId
-    ? (diagnoses.find((d) => d.id === requestedId) ?? diagnoses[0] ?? null)
-    : (diagnoses[0] ?? null);
-
+  const [record, setRecord] = useState<AiRequestApiItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
   const [actionTaken, setActionTaken] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+
+    const load = async () => {
+      try {
+        if (requestedId) {
+          const res = await fetchAiRequestById(requestedId);
+          if (!active) return;
+          setRecord(res.request);
+        } else {
+          const list = await fetchMyAiRequests();
+          const latest = list.requests[0];
+          if (latest) {
+            const detail = await fetchAiRequestById(latest.id);
+            if (!active) return;
+            setRecord(detail.request);
+          } else if (active) {
+            setRecord(null);
+          }
+        }
+      } catch (err: unknown) {
+        if (!active) return;
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Failed to load AI diagnosis."
+        );
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    load();
+    return () => {
+      active = false;
+    };
+  }, [requestedId]);
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="h-12 w-56 animate-pulse rounded-2xl bg-surface-tint" />
+        <div className="h-64 animate-pulse rounded-3xl bg-surface-tint" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="rounded-3xl border border-red-200 bg-red-50 p-6 text-sm font-medium text-red-700">
+        {error}
+      </div>
+    );
+  }
 
   if (!record) {
     return (
@@ -100,24 +126,25 @@ export function FarmerAiResponseView() {
     );
   }
 
-  const photos =
-    record.imagePreviews.length > 0
-      ? record.imagePreviews.map((url, idx) => ({
-          url,
-          name: record.imageNames[idx] ?? `Photo ${idx + 1}`,
-        }))
-      : record.imageNames.map((name) => ({ url: null, name }));
-
+  const photos = record.images ?? [];
   const safeIdx = Math.min(selectedPhotoIdx, Math.max(photos.length - 1, 0));
   const activePhoto = photos[safeIdx];
-  const severityStyle = SEVERITY_STYLES[record.severity];
-  const fields = getStructuredDiagnosisFields(record);
+  const severityStyle = SEVERITY_STYLES[record.severity] ?? SEVERITY_STYLES.UNKNOWN;
 
-  function handleApprove() {
+  async function handleApprove() {
     if (!record) return;
-    approveDiagnosis(record.id);
     setActionTaken(true);
-    router.push("/dashboard/farmer/history");
+    try {
+      await approveAiRequestApi(record.id);
+      router.push("/dashboard/farmer/history");
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Failed to approve diagnosis."
+      );
+      setActionTaken(false);
+    }
   }
 
   function handleBookTechnician() {
@@ -129,7 +156,6 @@ export function FarmerAiResponseView() {
 
   return (
     <div className="space-y-6">
-      {/* Header row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
@@ -147,18 +173,9 @@ export function FarmerAiResponseView() {
         </Link>
       </div>
 
-      {/* Large Main Photo Preview matching wireframe */}
-      <div className="relative h-64 w-full overflow-hidden rounded-3xl border border-border bg-surface-tint/60 shadow-xs sm:h-80">
-        {activePhoto?.url ? (
-          <Image
-            src={activePhoto.url}
-            alt={activePhoto.name}
-            fill
-            unoptimized
-            className="object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-sm font-semibold text-muted">
+      {photos.length > 0 && (
+        <>
+          <div className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-3xl border border-border bg-surface-tint/60 text-sm font-semibold text-muted shadow-xs">
             <svg
               aria-hidden="true"
               className="h-10 w-10 text-primary/45"
@@ -171,59 +188,37 @@ export function FarmerAiResponseView() {
               <circle cx="8.5" cy="8.5" r="1.5" />
               <path d="m21 15-5-5L5 21" />
             </svg>
-            <span>Photo {safeIdx + 1}</span>
+            <span>{activePhoto?.name ?? `Photo ${safeIdx + 1}`}</span>
+            <span className="rounded-full bg-foreground/70 px-3 py-1 text-xs font-medium text-white">
+              Photo {safeIdx + 1} of {photos.length}
+            </span>
           </div>
-        )}
-        <span className="absolute bottom-3 left-3 rounded-full bg-foreground/70 px-3 py-1 text-xs font-medium text-white backdrop-blur-xs">
-          Photo {safeIdx + 1} of {Math.max(photos.length, 1)}
-        </span>
-      </div>
 
-      {/* Thumbnail Strip matching wireframe (photo 1, photo 2, photo 3, photo 4...) */}
-      {photos.length > 0 && (
-        <div className="flex flex-wrap gap-3">
-          {photos.map((photo, idx) => {
-            const isSelected = idx === safeIdx;
-            return (
+          <div className="flex flex-wrap gap-3">
+            {photos.map((photo, idx) => (
               <button
-                key={`${photo.name}-${idx}`}
+                key={photo.id}
                 type="button"
                 onClick={() => setSelectedPhotoIdx(idx)}
-                className={`group relative h-20 w-24 overflow-hidden rounded-2xl border-2 bg-surface-tint/50 transition-all cursor-pointer active:scale-95 sm:h-24 sm:w-28 ${
-                  isSelected
-                    ? "border-primary ring-2 ring-primary/25"
-                    : "border-border hover:border-accent"
+                className={`rounded-2xl border-2 bg-surface-tint/50 px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                  idx === safeIdx
+                    ? "border-primary text-primary ring-2 ring-primary/25"
+                    : "border-border text-muted hover:border-accent"
                 }`}
-                aria-label={`View photo ${idx + 1}`}
               >
-                {photo.url ? (
-                  <Image
-                    src={photo.url}
-                    alt={photo.name}
-                    fill
-                    unoptimized
-                    className="object-cover"
-                  />
-                ) : (
-                  <span className="text-xs font-semibold text-muted">
-                    photo {idx + 1}
-                  </span>
-                )}
+                {photo.name}
               </button>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        </>
       )}
 
-      {/* Crop & Description Summary Card matching wireframe */}
       <div className="rounded-3xl border border-border bg-surface-solid/90 p-5 shadow-xs">
         <p className="text-sm text-foreground">
           <span className="font-semibold text-muted">
             {record.subjectType === "ANIMAL" ? "Animal :" : "Crop :"}
           </span>{" "}
-          <span className="font-semibold text-primary">
-            {record.categoryLabel}
-          </span>
+          <span className="font-semibold text-primary">{record.cropName}</span>
         </p>
         <p className="mt-2 text-sm leading-relaxed text-foreground">
           <span className="font-semibold text-muted">Description:</span>{" "}
@@ -231,7 +226,6 @@ export function FarmerAiResponseView() {
         </p>
       </div>
 
-      {/* Critical-case escalation banner */}
       {record.recommendTechnician && (
         <div
           role="alert"
@@ -241,7 +235,6 @@ export function FarmerAiResponseView() {
         </div>
       )}
 
-      {/* Structured AI Response Card matching wireframe */}
       <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-sm sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <h2 className="text-base font-bold text-foreground">
@@ -252,7 +245,7 @@ export function FarmerAiResponseView() {
               {severityStyle.label}
             </span>
           </h2>
-          {record.status === "APPROVED" && (
+          {record.status === "RESOLVED" && (
             <span className="rounded-full border border-accent/35 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
               Approved &amp; Saved
             </span>
@@ -262,19 +255,19 @@ export function FarmerAiResponseView() {
         <dl className="space-y-3 text-sm leading-relaxed">
           <div>
             <dt className="font-bold text-foreground">Possible problem:</dt>
-            <dd className="text-muted">{fields.possibleProblem}</dd>
+            <dd className="text-muted">{record.fields.possibleProblem}</dd>
           </div>
           <div>
             <dt className="font-bold text-foreground">Observations:</dt>
-            <dd className="text-muted">{fields.observations}</dd>
+            <dd className="text-muted">{record.fields.observations}</dd>
           </div>
           <div>
             <dt className="font-bold text-foreground">Safe next steps:</dt>
-            <dd className="text-muted">{fields.safeNextSteps}</dd>
+            <dd className="text-muted">{record.fields.safeNextSteps}</dd>
           </div>
           <div>
             <dt className="font-bold text-foreground">Missing information:</dt>
-            <dd className="text-muted">{fields.missingInformation}</dd>
+            <dd className="text-muted">{record.fields.missingInformation}</dd>
           </div>
         </dl>
 
@@ -283,12 +276,11 @@ export function FarmerAiResponseView() {
         </p>
       </section>
 
-      {/* Two Bottom Action Buttons matching wireframe */}
       <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2 sm:gap-5">
         <button
           type="button"
           onClick={handleApprove}
-          disabled={actionTaken}
+          disabled={actionTaken || record.status === "RESOLVED"}
           className="btn-agri btn-agri-outline flex w-full items-center justify-center gap-2 border-2 border-primary/35 bg-surface-solid px-6 py-3.5 text-sm font-semibold text-primary hover:border-primary hover:bg-surface-tint disabled:opacity-60"
         >
           <svg
@@ -303,7 +295,7 @@ export function FarmerAiResponseView() {
           >
             <polyline points="20 6 9 17 4 12" />
           </svg>
-          <span>Answer Approved</span>
+          <span>{record.status === "RESOLVED" ? "Approved" : "Answer Approved"}</span>
         </button>
 
         <button

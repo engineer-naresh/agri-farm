@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   PENDING_SIGNUP_KEY,
   PendingSignupDraft,
@@ -108,6 +108,12 @@ export function OnboardingRoleSelector() {
   const [isContinuing, setIsContinuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    return () => {
+      setIsContinuing(false);
+    };
+  }, []);
+
   const selectedRole: OnboardingRole =
     manualRole ?? pendingSignup?.role ?? "FARMER";
 
@@ -118,6 +124,7 @@ export function OnboardingRoleSelector() {
       const user = await onboardingRoleRequest(selectedRole);
       saveAuthSession({ email: user.email, role: user.role });
       clearPendingSignup();
+      setIsContinuing(false);
       router.push(
         user.role === "FARMER"
           ? "/dashboard/farmer/profile"

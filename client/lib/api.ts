@@ -148,8 +148,10 @@ export interface AdminTechApiItem {
     id: string;
     name: string;
     docType: string;
+    mimeType: string;
     sizeBytes: number | null;
     bucket: string;
+    hasFile: boolean;
   }>;
 }
 
@@ -198,6 +200,33 @@ export function notifyAdminDataUpdated(): void {
 
 export function fetchAdminAnalytics(): Promise<AdminAnalyticsResponse> {
   return apiFetch<AdminAnalyticsResponse>("/api/v1/admin/analytics");
+}
+
+export function getAdminTechnicianDocumentUrl(
+  technicianId: string,
+  docId: string
+): string {
+  return `${API_BASE_URL}/api/v1/admin/technicians/${encodeURIComponent(technicianId)}/documents/${encodeURIComponent(docId)}`;
+}
+
+export function getTechnicianDocumentUrl(docId: string): string {
+  return `${API_BASE_URL}/api/v1/technician/documents/${encodeURIComponent(docId)}`;
+}
+
+export async function fetchProtectedDocumentBlob(
+  url: string
+): Promise<{ blobUrl: string; contentType: string }> {
+  const res = await fetch(url, { credentials: "include" });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new ApiError(
+      errBody.message ?? "Failed to load verification document.",
+      res.status
+    );
+  }
+  const blob = await res.blob();
+  const contentType = res.headers.get("content-type") ?? blob.type ?? "application/octet-stream";
+  return { blobUrl: URL.createObjectURL(blob), contentType };
 }
 
 export function fetchAdminTechnicians(status?: string): Promise<{
@@ -301,4 +330,438 @@ export async function verifyAdminQrPayment(id: string): Promise<void> {
     method: "PATCH",
   });
   notifyAdminDataUpdated();
+}
+
+/* ---------- Consultations, Bookings & Real Chat ---------- */
+
+export interface ApprovedTechnicianApiItem {
+  id: string;
+  name: string;
+  specialization: string;
+  experienceYears: number;
+  consultationFee: number;
+  province: string;
+  district: string;
+  availabilityStatus: string;
+  rating: number;
+  reviewCount: number;
+  availableSlots: string[];
+}
+
+export interface BookingApiItem {
+  id: string;
+  farmerId: string;
+  farmerName: string;
+  farmerDistrict: string;
+  technicianId: string;
+  technicianName: string;
+  technicianSpecialization: string;
+  technicianDistrict: string;
+  scheduledStartAt: string;
+  consultationFeeSnapshot: number;
+  advanceAmount: number;
+  finalAmount: number;
+  status: string;
+  farmerNote: string;
+  chatRoomId: string | null;
+  advancePaid: boolean;
+  finalPaid: boolean;
+  createdAt: string;
+}
+
+export interface ChatRoomApiItem {
+  roomId: string;
+  bookingId: string;
+  farmerId: string;
+  farmerName: string;
+  technicianId: string;
+  technicianName: string;
+  bookingStatus: string;
+  scheduledStartAt: string;
+  farmerNote: string;
+  lastMessage: string | null;
+  lastMessageAt: string | null;
+}
+
+export interface ChatMessageApiItem {
+  id: string;
+  senderId: string;
+  senderRole: UserRole;
+  senderName: string;
+  messageType: "TEXT" | "IMAGE";
+  content: string;
+  createdAt: string;
+}
+
+export function fetchApprovedTechnicians(filters?: {
+  specialization?: string;
+  district?: string;
+}): Promise<{ technicians: ApprovedTechnicianApiItem[] }> {
+  const q = new URLSearchParams();
+  if (filters?.specialization && filters.specialization !== "ALL") {
+    q.set("specialization", filters.specialization);
+  }
+  if (filters?.district && filters.district !== "ALL") {
+    q.set("district", filters.district);
+  }
+  const qs = q.toString();
+  return apiFetch(`/api/v1/technicians${qs ? `?${qs}` : ""}`);
+}
+
+export function createBookingApi(payload: {
+  technicianId: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  farmerNote?: string;
+}): Promise<{ id: string; status: string }> {
+  return apiFetch("/api/v1/bookings", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchMyBookings(): Promise<{ bookings: BookingApiItem[] }> {
+  return apiFetch("/api/v1/bookings/my");
+}
+
+export function acceptBookingApi(id: string): Promise<{ id: string; status: string }> {
+  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/accept`, {
+    method: "PATCH",
+  });
+}
+
+export function rejectBookingApi(id: string): Promise<{ id: string; status: string }> {
+  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/reject`, {
+    method: "PATCH",
+  });
+}
+
+export function payBookingApi(
+  id: string,
+  payload: {
+    paymentType: "ADVANCE" | "FINAL";
+    provider: "ESEWA" | "KHALTI" | "QR";
+    referenceId?: string;
+  }
+): Promise<{
+  bookingId: string;
+  paymentType: string;
+  provider: string;
+  status: string;
+  bookingStatus: string;
+}> {
+  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/pay`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function completeBookingApi(
+  id: string,
+  outcomeNote: string
+): Promise<{ id: string; status: string }> {
+  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/complete`, {
+    method: "PATCH",
+    body: JSON.stringify({ outcomeNote }),
+  });
+}
+
+export function fetchMyChatRooms(): Promise<{ rooms: ChatRoomApiItem[] }> {
+  return apiFetch("/api/v1/chat-rooms");
+}
+
+export function fetchBookingMessages(bookingId: string): Promise<{
+  roomId: string;
+  bookingId: string;
+  messages: ChatMessageApiItem[];
+}> {
+  return apiFetch(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages`);
+}
+
+export function sendBookingMessage(
+  bookingId: string,
+  content: string
+): Promise<{ message: ChatMessageApiItem }> {
+  return apiFetch(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ content }),
+  });
+}
+
+/* ---------- Farmer Profile ---------- */
+
+export interface FarmerProfileApiItem {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  avatarUrl: string | null;
+  province: string;
+  district: string;
+  farmSize: string;
+  farmSizeUnit: string;
+  crops: string[];
+  updatedAt: string;
+}
+
+export interface CropCatalogApiItem {
+  id: string;
+  code: string;
+  name: string;
+  subjectType: "CROP" | "ANIMAL";
+}
+
+export function fetchFarmerProfile(): Promise<{
+  profile: FarmerProfileApiItem;
+  cropOptions: CropCatalogApiItem[];
+}> {
+  return apiFetch("/api/v1/farmer/profile");
+}
+
+export function updateFarmerProfileApi(payload: {
+  fullName: string;
+  phone: string;
+  province: string;
+  district: string;
+  farmSize: string;
+  farmSizeUnit: string;
+  crops: string[];
+  avatarUrl?: string | null;
+}): Promise<{ message: string; missingCropCodes: string[] }> {
+  return apiFetch("/api/v1/farmer/profile", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+/* ---------- Technician Profile, Verification & Availability ---------- */
+
+export interface TechnicianProfileApiItem {
+  id: string;
+  fullName: string;
+  email: string;
+  specialization: string;
+  experienceYears: number;
+  consultationFee: number;
+  province: string;
+  district: string;
+  verificationStatus:
+    | "NOT_SUBMITTED"
+    | "PENDING"
+    | "APPROVED"
+    | "REJECTED"
+    | "SUSPENDED";
+  availabilityStatus: "AVAILABLE" | "UNAVAILABLE";
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  submittedAt: string | null;
+}
+
+export interface TechnicianDocApiItem {
+  id: string;
+  name: string;
+  docType: string;
+  mimeType: string;
+  sizeBytes: number;
+  hasFile: boolean;
+  uploadedAt: string;
+}
+
+export interface TechnicianSlotApiItem {
+  id: string;
+  dayOfWeek: string;
+  dayNumber?: number;
+  startTime: string;
+  endTime: string;
+}
+
+export const TECH_PROFILE_UPDATED_EVENT = "agrifarm:technician-profile-updated";
+
+export function notifyTechnicianProfileUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(TECH_PROFILE_UPDATED_EVENT));
+  }
+}
+
+export function fetchTechnicianProfile(): Promise<{
+  profile: TechnicianProfileApiItem;
+  documents: TechnicianDocApiItem[];
+}> {
+  return apiFetch("/api/v1/technician/profile");
+}
+
+export async function updateTechnicianProfileApi(payload: {
+  fullName: string;
+  specialization: string;
+  experienceYears: number;
+  consultationFee: number;
+  province: string;
+  district: string;
+  availabilityStatus: "AVAILABLE" | "UNAVAILABLE";
+}): Promise<{ message: string }> {
+  const res = await apiFetch<{ message: string }>("/api/v1/technician/profile", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+  notifyTechnicianProfileUpdated();
+  return res;
+}
+
+export async function submitTechnicianVerificationApi(payload: {
+  fullName: string;
+  specialization: string;
+  experienceYears: number;
+  consultationFee: number;
+  province: string;
+  district: string;
+  documents: Array<{
+    id?: string;
+    name: string;
+    mimeType: string;
+    sizeBytes: number;
+    docType?: string;
+    dataUrl?: string;
+  }>;
+}): Promise<{ message: string; verificationStatus: "PENDING" }> {
+  const res = await apiFetch<{ message: string; verificationStatus: "PENDING" }>(
+    "/api/v1/technician/verification",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+  notifyTechnicianProfileUpdated();
+  return res;
+}
+
+export function fetchTechnicianAvailability(): Promise<{
+  slots: TechnicianSlotApiItem[];
+}> {
+  return apiFetch("/api/v1/technician/availability");
+}
+
+export function saveTechnicianAvailabilityApi(
+  slots: Array<{ dayOfWeek: string; startTime: string; endTime: string }>
+): Promise<{ message: string; count: number }> {
+  return apiFetch("/api/v1/technician/availability", {
+    method: "PUT",
+    body: JSON.stringify({ slots }),
+  });
+}
+
+/* ---------- Notifications ---------- */
+
+export interface NotificationApiItem {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  channel: string;
+  status: string;
+  relatedEntityType: string | null;
+  relatedEntityId: string | null;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export const NOTIFICATIONS_SYNC_EVENT = "agrifarm:notifications-sync";
+
+export function notifyNotificationsChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(NOTIFICATIONS_SYNC_EVENT));
+  }
+}
+
+export function fetchMyNotifications(): Promise<{
+  unreadCount: number;
+  notifications: NotificationApiItem[];
+}> {
+  return apiFetch("/api/v1/notifications");
+}
+
+export async function markNotificationReadApi(id: string): Promise<void> {
+  await apiFetch(`/api/v1/notifications/${encodeURIComponent(id)}/read`, {
+    method: "PATCH",
+  });
+  notifyNotificationsChanged();
+}
+
+export async function markAllNotificationsReadApi(): Promise<void> {
+  await apiFetch("/api/v1/notifications/read-all", {
+    method: "PATCH",
+  });
+  notifyNotificationsChanged();
+}
+
+/* ---------- AI Diagnosis & Crops ---------- */
+
+export interface AiDiagnosisFields {
+  possibleProblem: string;
+  observations: string;
+  safeNextSteps: string;
+  missingInformation: string;
+}
+
+export interface AiRequestApiItem {
+  id: string;
+  cropCode: string;
+  cropName: string;
+  subjectType: "CROP" | "ANIMAL";
+  description: string;
+  status: string;
+  approvedAt: string | null;
+  createdAt: string;
+  severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "UNKNOWN";
+  recommendTechnician: boolean;
+  confidence?: number | null;
+  answerText: string;
+  fields: AiDiagnosisFields;
+  imageCount?: number;
+  images?: Array<{
+    id: string;
+    name: string;
+    bucket: string;
+    mimeType: string;
+    sizeBytes: number;
+  }>;
+}
+
+export function fetchCropCatalog(): Promise<{ crops: CropCatalogApiItem[] }> {
+  return apiFetch("/api/v1/ai/crops");
+}
+
+export function createAiRequestApi(payload: {
+  cropCode: string;
+  description: string;
+  images: Array<{ name: string; dataUrl: string }>;
+}): Promise<{
+  id: string;
+  status: string;
+  severity: string;
+  recommendTechnician: boolean;
+  fields: AiDiagnosisFields;
+}> {
+  return apiFetch("/api/v1/ai/requests", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchMyAiRequests(): Promise<{ requests: AiRequestApiItem[] }> {
+  return apiFetch("/api/v1/ai/requests");
+}
+
+export function fetchAiRequestById(
+  id: string
+): Promise<{ request: AiRequestApiItem }> {
+  return apiFetch(`/api/v1/ai/requests/${encodeURIComponent(id)}`);
+}
+
+export function approveAiRequestApi(
+  id: string
+): Promise<{ id: string; status: string }> {
+  return apiFetch(`/api/v1/ai/requests/${encodeURIComponent(id)}/approve`, {
+    method: "PATCH",
+  });
 }

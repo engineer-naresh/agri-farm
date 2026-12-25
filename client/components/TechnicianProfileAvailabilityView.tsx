@@ -1,59 +1,70 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import {
+  ApiError,
+  TechnicianSlotApiItem,
+  fetchTechnicianAvailability,
+  fetchTechnicianProfile,
+  saveTechnicianAvailabilityApi,
+  updateTechnicianProfileApi,
+} from "@/lib/api";
 import {
   NEPAL_PROVINCES,
   NEPAL_PROVINCES_DISTRICTS,
 } from "@/lib/farmer";
-import {
-  TechAvailabilitySlot,
-  TechnicianProfileData,
-  WEEKDAYS,
-  Weekday,
-  createSlotId,
-  readTechAvailability,
-  readTechnicianProfile,
-  saveTechAvailability,
-  saveTechnicianProfile,
-} from "@/lib/technician";
-
-function getInitialProfile(): TechnicianProfileData {
-  const saved = readTechnicianProfile();
-  if (saved) return saved;
-  return {
-    fullName: "",
-    specialization: "",
-    experienceYears: "",
-    consultationFee: "500",
-    province: "Bagmati Province",
-    district: "Chitwan",
-    documents: [],
-    verificationStatus: "APPROVED",
-    submittedAt: null,
-    reviewNote: null,
-  };
-}
+import { WEEKDAYS, Weekday, createSlotId } from "@/lib/technician";
 
 export function TechnicianProfileAvailabilityView() {
-  const [initial] = useState<TechnicianProfileData>(() => getInitialProfile());
-  const [fullName, setFullName] = useState(initial.fullName);
-  const [specialization, setSpecialization] = useState(initial.specialization);
-  const [experienceYears, setExperienceYears] = useState(initial.experienceYears);
-  const [consultationFee, setConsultationFee] = useState(initial.consultationFee);
-  const [province, setProvince] = useState(initial.province);
-  const [district, setDistrict] = useState(initial.district);
+  const [fullName, setFullName] = useState("");
+  const [specialization, setSpecialization] = useState("");
+  const [experienceYears, setExperienceYears] = useState("0");
+  const [consultationFee, setConsultationFee] = useState("500");
+  const [province, setProvince] = useState("");
+  const [district, setDistrict] = useState("");
   const [availabilityStatus, setAvailabilityStatus] = useState<
     "AVAILABLE" | "UNAVAILABLE"
   >("AVAILABLE");
 
-  const [slots, setSlots] = useState<TechAvailabilitySlot[]>(() =>
-    readTechAvailability()
-  );
+  const [slots, setSlots] = useState<TechnicianSlotApiItem[]>([]);
   const [newDay, setNewDay] = useState<Weekday>("Tuesday");
   const [newStart, setNewStart] = useState("09:00");
   const [newEnd, setNewEnd] = useState("15:00");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([fetchTechnicianProfile(), fetchTechnicianAvailability()])
+      .then(([profileRes, availRes]) => {
+        if (!active) return;
+        const p = profileRes.profile;
+        setFullName(p.fullName);
+        setSpecialization(p.specialization);
+        setExperienceYears(String(p.experienceYears));
+        setConsultationFee(p.consultationFee > 0 ? String(p.consultationFee) : "500");
+        setProvince(p.province);
+        setDistrict(p.district);
+        setAvailabilityStatus(p.availabilityStatus);
+        setSlots(availRes.slots);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Failed to load technician profile."
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const districts = province ? (NEPAL_PROVINCES_DISTRICTS[province] ?? []) : [];
 
@@ -64,16 +75,15 @@ export function TechnicianProfileAvailabilityView() {
       setError("End time must be after start time.");
       return;
     }
-    const next: TechAvailabilitySlot[] = [
-      ...slots,
+    setSlots((prev) => [
+      ...prev,
       {
         id: createSlotId(),
         dayOfWeek: newDay,
         startTime: newStart,
         endTime: newEnd,
       },
-    ];
-    setSlots(next);
+    ]);
   }
 
   function handleRemoveSlot(id: string) {
@@ -81,7 +91,7 @@ export function TechnicianProfileAvailabilityView() {
     setSavedMessage(null);
   }
 
-  function handleSave(event: FormEvent<HTMLFormElement>) {
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setSavedMessage(null);
@@ -90,29 +100,59 @@ export function TechnicianProfileAvailabilityView() {
       setError("Please enter your full name.");
       return;
     }
+    if (!specialization.trim()) {
+      setError("Please enter your specialization.");
+      return;
+    }
     const fee = Number(consultationFee);
     if (!consultationFee.trim() || Number.isNaN(fee) || fee <= 0) {
       setError("Consultation fee must be a positive amount in Rs.");
       return;
     }
     const exp = Number(experienceYears || "0");
-    if (Number.isNaN(exp) || exp < 0) {
-      setError("Experience years must be 0 or greater.");
+    if (!Number.isInteger(exp) || exp < 0) {
+      setError("Experience years must be a whole number 0 or greater.");
       return;
     }
 
-    saveTechnicianProfile({
-      ...initial,
-      fullName: fullName.trim(),
-      specialization: specialization.trim(),
-      experienceYears: experienceYears.trim(),
-      consultationFee: consultationFee.trim(),
-      province,
-      district,
-    });
-    saveTechAvailability(slots);
-    setSavedMessage(
-      "Profile and weekly availability saved. Future bookings will snapshot your updated fee."
+    setSaving(true);
+    try {
+      await updateTechnicianProfileApi({
+        fullName: fullName.trim(),
+        specialization: specialization.trim(),
+        experienceYears: exp,
+        consultationFee: fee,
+        province,
+        district,
+        availabilityStatus,
+      });
+      await saveTechnicianAvailabilityApi(
+        slots.map((s) => ({
+          dayOfWeek: s.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime,
+        }))
+      );
+      setSavedMessage(
+        "Profile and weekly availability saved to database. Future bookings will snapshot your updated fee."
+      );
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Failed to save profile and availability."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="h-12 w-60 animate-pulse rounded-2xl bg-surface-tint" />
+        <div className="h-64 animate-pulse rounded-3xl bg-surface-tint" />
+      </div>
     );
   }
 
@@ -128,7 +168,6 @@ export function TechnicianProfileAvailabilityView() {
           </p>
         </div>
 
-        {/* Availability Status Toggle Pill */}
         <button
           type="button"
           onClick={() =>
@@ -153,7 +192,6 @@ export function TechnicianProfileAvailabilityView() {
       </div>
 
       <form onSubmit={handleSave} className="space-y-6" noValidate>
-        {/* Profile Card (no bio field per V1 OpenSpec) */}
         <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
           <h2 className="mb-4 text-base font-bold text-foreground">
             Professional Details
@@ -205,6 +243,7 @@ export function TechnicianProfileAvailabilityView() {
                 id="tp-exp"
                 type="number"
                 min="0"
+                step="1"
                 value={experienceYears}
                 onChange={(e) => setExperienceYears(e.target.value)}
                 placeholder="5"
@@ -280,13 +319,11 @@ export function TechnicianProfileAvailabilityView() {
           </div>
         </section>
 
-        {/* Weekly Availability Card */}
         <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
           <h2 className="mb-4 text-base font-bold text-foreground">
             Weekly Availability
           </h2>
 
-          {/* Add Slot Row */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_130px_130px_auto] sm:items-end">
             <div>
               <label
@@ -350,29 +387,34 @@ export function TechnicianProfileAvailabilityView() {
             </button>
           </div>
 
-          {/* Slot List */}
-          <ul className="mt-5 space-y-2.5">
-            {slots.map((slot) => (
-              <li
-                key={slot.id}
-                className="flex items-center justify-between rounded-2xl border border-border bg-background/70 px-4 py-3 text-sm"
-              >
-                <span className="font-semibold text-foreground">
-                  {slot.dayOfWeek}{" "}
-                  <span className="ml-2 font-mono text-xs font-normal text-muted">
-                    {slot.startTime} – {slot.endTime}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveSlot(slot.id)}
-                  className="btn-agri px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+          {slots.length === 0 ? (
+            <p className="mt-4 rounded-2xl border border-dashed border-border bg-background/70 px-4 py-4 text-center text-xs text-muted">
+              No weekly slots added yet.
+            </p>
+          ) : (
+            <ul className="mt-5 space-y-2.5">
+              {slots.map((slot) => (
+                <li
+                  key={slot.id}
+                  className="flex items-center justify-between rounded-2xl border border-border bg-background/70 px-4 py-3 text-sm"
                 >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <span className="font-semibold text-foreground">
+                    {slot.dayOfWeek}{" "}
+                    <span className="ml-2 font-mono text-xs font-normal text-muted">
+                      {slot.startTime} – {slot.endTime}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSlot(slot.id)}
+                    className="btn-agri px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         {error && (
@@ -395,9 +437,10 @@ export function TechnicianProfileAvailabilityView() {
 
         <button
           type="submit"
-          className="btn-agri btn-agri-primary px-8 py-3.5 text-sm font-semibold text-white"
+          disabled={saving}
+          className="btn-agri btn-agri-primary px-8 py-3.5 text-sm font-semibold text-white disabled:opacity-70"
         >
-          Save Profile &amp; Availability
+          {saving ? "Saving..." : "Save Profile & Availability"}
         </button>
       </form>
     </div>

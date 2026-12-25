@@ -1,16 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ReactNode, useState, useSyncExternalStore } from "react";
-import { clearAuthSession } from "@/lib/auth";
+import { ReactNode, useEffect, useState } from "react";
 import {
-  FARMER_NOTIFICATIONS_READ_KEY,
-  FARMER_NOTIFICATION_IDS,
-  countUnreadNotifications,
-  getReadNotificationsSnapshot,
-  subscribeNotifications,
-} from "@/lib/notifications";
+  NOTIFICATIONS_SYNC_EVENT,
+  fetchMyNotifications,
+  logoutRequest,
+} from "@/lib/api";
+import { clearAuthSession } from "@/lib/auth";
 
 export type FarmerNavKey =
   | "profile"
@@ -98,14 +95,6 @@ const NAV_ITEMS: Array<{
   },
 ];
 
-function getNotificationsSnapshot(): string {
-  return getReadNotificationsSnapshot(FARMER_NOTIFICATIONS_READ_KEY);
-}
-
-function getServerNotificationsSnapshot(): string {
-  return "[]";
-}
-
 export function FarmerShell({
   activeKey,
   children,
@@ -113,26 +102,34 @@ export function FarmerShell({
   activeKey?: FarmerNavKey;
   children: ReactNode;
 }) {
-  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
-  const rawReadIds = useSyncExternalStore(
-    subscribeNotifications,
-    getNotificationsSnapshot,
-    getServerNotificationsSnapshot
-  );
-  const unreadCount = countUnreadNotifications(
-    rawReadIds,
-    FARMER_NOTIFICATION_IDS
-  );
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      fetchMyNotifications()
+        .then((res) => {
+          if (active) setUnreadCount(res.unreadCount);
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener(NOTIFICATIONS_SYNC_EVENT, load);
+    return () => {
+      active = false;
+      window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, load);
+    };
+  }, []);
 
   function isItemActive(key: FarmerNavKey): boolean {
     return activeKey === key;
   }
 
-  function handleLogout() {
+  async function handleLogout() {
+    await logoutRequest();
     clearAuthSession();
-    router.push("/login");
+    window.location.assign("/login");
   }
 
   const sidebarContent = (

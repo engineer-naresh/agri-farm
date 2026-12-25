@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import {
   getDashboardPathForRole,
   saveAuthSession,
@@ -19,6 +19,12 @@ export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      setIsSubmitting(false);
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,6 +49,7 @@ export function LoginForm() {
     try {
       const user = await loginRequest(normalizedEmail, password);
       saveAuthSession({ email: user.email, role: user.role });
+      setIsSubmitting(false);
       router.push(getDashboardPathForRole(user.role));
     } catch (err) {
       setIsSubmitting(false);

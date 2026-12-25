@@ -1,0 +1,588 @@
+import type { Response } from "express";
+import { QueryTypes } from "sequelize";
+import { sequelize } from "../../config/index.js";
+import type { AuthenticatedRequest } from "../../shared/auth.middleware.js";
+import { env } from "../../shared/env.js";
+
+const VALID_SEVERITIES = new Set(["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"]);
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+
+interface ParsedAiJson {
+  severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "UNKNOWN";
+  recommendTechnician: boolean;
+  confidence: number | null;
+  possibleProblem: string;
+  observations: string;
+  safeNextSteps: string;
+  missingInformation: string;
+}
+
+function parseDataUrl(dataUrl: string): { mimeType: string; base64: string } | null {
+  const match = /^data:(image\/(?:jpeg|png));base64,(.+)$/.exec(dataUrl);
+  if (!match || !match[1] || !match[2]) return null;
+  return { mimeType: match[1], base64: match[2] };
+}
+
+function formatAnswerText(fields: ParsedAiJson): string {
+  return [
+    `Possible problem: ${fields.possibleProblem}`,
+    `Observations: ${fields.observations}`,
+    `Safe next steps: ${fields.safeNextSteps}`,
+    `Missing information: ${fields.missingInformation}`,
+  ].join("\n");
+}
+
+function parseAnswerText(text: string | null): {
+  possibleProblem: string;
+  observations: string;
+  safeNextSteps: string;
+  missingInformation: string;
+} {
+  const fallback = {
+    possibleProblem: "Preliminary assessment pending details.",
+    observations: text ?? "No observations returned.",
+    safeNextSteps: "Avoid unverified chemical dosages and consult a verified technician if symptoms worsen.",
+    missingInformation: "Duration of symptoms and recent field/weather conditions.",
+  };
+  if (!text) return fallback;
+
+  const extract = (label: string): string => {
+    const regex = new RegExp(`${label}:\\s*([\\s\\S]*?)(?=\\n(?:Possible problem|Observations|Safe next steps|Missing information):|$)`, "i");
+    const match = regex.exec(text);
+    return match?.[1]?.trim() ?? "";
+  };
+
+  return {
+    possibleProblem: extract("Possible problem") || fallback.possibleProblem,
+    observations: extract("Observations") || fallback.observations,
+    safeNextSteps: extract("Safe next steps") || fallback.safeNextSteps,
+    missingInformation: extract("Missing information") || fallback.missingInformation,
+  };
+}
+
+async function callGeminiDiagnosis(input: {
+  cropName: string;
+  subjectType: string;
+  description: string;
+  images: Array<{ mimeType: string; base64: string }>;
+}): Promise<{ parsed: ParsedAiJson; raw: unknown }> {
+  const prompt = [
+    "You are an agricultural preliminary triage assistant for farmers in Nepal.",
+    "Never claim a confirmed diagnosis. Recommend a verified technician for HIGH or CRITICAL cases.",
+    `Subject type: ${input.subjectType}`,
+    `Crop/Animal: ${input.cropName}`,
+    `Farmer description: ${input.description}`,
+    'Respond ONLY with strict JSON (no markdown fences) matching this exact schema:',
+    '{"severity":"LOW|MEDIUM|HIGH|CRITICAL","recommendTechnician":boolean,"confidence":number,"possibleProblem":"string","observations":"string","safeNextSteps":"string","missingInformation":"string"}',
+  ].join("\n");
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  for (const img of input.images) {
+    parts.push({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.base64,
+      },
+    });
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.2,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const raw = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    }>;
+  };
+  const partsList = raw.candidates?.[0]?.content?.parts ?? [];
+  const textPart = partsList.find((p) => !p.thought && typeof p.text === "string");
+  const text = textPart?.text ?? partsList[0]?.text ?? "{}";
+  const cleaned = text.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+  const obj = JSON.parse(cleaned) as Record<string, unknown>;
+
+  const rawSeverity =
+    typeof obj.severity === "string" ? obj.severity.toUpperCase() : "UNKNOWN";
+  const severity = (
+    VALID_SEVERITIES.has(rawSeverity) ? rawSeverity : "UNKNOWN"
+  ) as ParsedAiJson["severity"];
+  const recommendTechnician =
+    typeof obj.recommendTechnician === "boolean"
+      ? obj.recommendTechnician
+      : severity === "HIGH" || severity === "CRITICAL";
+  const confidence =
+    typeof obj.confidence === "number" && obj.confidence >= 0 && obj.confidence <= 1
+      ? obj.confidence
+      : null;
+
+  return {
+    parsed: {
+      severity,
+      recommendTechnician,
+      confidence,
+      possibleProblem:
+        typeof obj.possibleProblem === "string"
+          ? obj.possibleProblem
+          : "Possible issue requires further inspection.",
+      observations:
+        typeof obj.observations === "string"
+          ? obj.observations
+          : input.description,
+      safeNextSteps:
+        typeof obj.safeNextSteps === "string"
+          ? obj.safeNextSteps
+          : "Monitor closely and consult a verified technician before applying treatments.",
+      missingInformation:
+        typeof obj.missingInformation === "string"
+          ? obj.missingInformation
+          : "Duration of symptoms and recent weather or feed changes.",
+    },
+    raw,
+  };
+}
+
+export async function listCrops(
+  _req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  try {
+    const rows = await sequelize.query<{
+      id: string;
+      code: string;
+      name: string;
+      subject_type: string;
+    }>(
+      `
+      SELECT id, code, name, subject_type::text AS subject_type
+      FROM crops
+      WHERE is_active = true
+      ORDER BY subject_type ASC, (code LIKE 'OTHER_%') ASC, name ASC
+      `,
+      { type: QueryTypes.SELECT }
+    );
+
+    res.status(200).json({
+      crops: rows.map((r) => ({
+        id: r.id,
+        code: r.code,
+        name: r.name,
+        subjectType: r.subject_type,
+      })),
+    });
+  } catch (error) {
+    console.error("List crops error:", error);
+    res.status(500).json({ message: "Failed to load crop catalog." });
+  }
+}
+
+export async function createAiRequest(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const body = req.body as
+    | {
+        cropCode?: unknown;
+        description?: unknown;
+        images?: unknown;
+      }
+    | undefined;
+
+  const cropCode =
+    typeof body?.cropCode === "string" ? body.cropCode.trim().toUpperCase() : "";
+  const description =
+    typeof body?.description === "string" ? body.description.trim() : "";
+  const rawImages = Array.isArray(body?.images) ? body.images : [];
+
+  if (!cropCode) {
+    res.status(400).json({ message: "Please select a crop or animal type." });
+    return;
+  }
+  if (!description) {
+    res.status(400).json({ message: "Please describe your problem." });
+    return;
+  }
+  if (rawImages.length === 0 || rawImages.length > 5) {
+    res.status(400).json({ message: "Please upload between 1 and 5 PNG/JPEG photos." });
+    return;
+  }
+
+  const images: Array<{ name: string; mimeType: string; base64: string; sizeBytes: number }> = [];
+  for (const img of rawImages) {
+    if (typeof img !== "object" || img === null) continue;
+    const item = img as Record<string, unknown>;
+    const name = typeof item.name === "string" ? item.name.trim() : "photo.jpg";
+    const dataUrl = typeof item.dataUrl === "string" ? item.dataUrl : "";
+    const parsed = parseDataUrl(dataUrl);
+    if (!parsed) {
+      res.status(400).json({ message: `${name}: only valid PNG and JPEG images are allowed.` });
+      return;
+    }
+    const sizeBytes = Math.ceil((parsed.base64.length * 3) / 4);
+    if (sizeBytes <= 0 || sizeBytes > 10 * 1024 * 1024) {
+      res.status(400).json({ message: `${name}: exceeds 10 MB limit.` });
+      return;
+    }
+    images.push({ name, mimeType: parsed.mimeType, base64: parsed.base64, sizeBytes });
+  }
+
+  if (images.length === 0) {
+    res.status(400).json({ message: "At least 1 valid image is required." });
+    return;
+  }
+
+  const [crop] = await sequelize.query<{
+    id: string;
+    code: string;
+    name: string;
+    subject_type: string;
+  }>(
+    `SELECT id, code, name, subject_type::text AS subject_type FROM crops WHERE code = :cropCode AND is_active = true LIMIT 1`,
+    { replacements: { cropCode }, type: QueryTypes.SELECT }
+  );
+
+  if (!crop) {
+    res.status(400).json({
+      message: `Crop "${cropCode}" is not available in the database catalog yet. Please add crops to the Supabase "crops" table first.`,
+    });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  let requestId = "";
+  try {
+    const [inserted] = await sequelize.query<{ id: string }>(
+      `
+      INSERT INTO ai_requests (id, farmer_id, crop_id, description, status, created_at, updated_at)
+      VALUES (gen_random_uuid(), :farmerId, :cropId, :description, 'AI_PROCESSING', NOW(), NOW())
+      RETURNING id
+      `,
+      {
+        replacements: { farmerId, cropId: crop.id, description },
+        type: QueryTypes.SELECT,
+        transaction,
+      }
+    );
+    requestId = inserted?.id ?? "";
+
+    for (const img of images) {
+      const safeName = img.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+      await sequelize.query(
+        `
+        INSERT INTO ai_request_images (
+          id, ai_request_id, storage_bucket, storage_key, mime_type, size_bytes, created_at
+        )
+        VALUES (
+          gen_random_uuid(), :requestId, 'ai-request-images', :storageKey, :mimeType, :sizeBytes, NOW()
+        )
+        `,
+        {
+          replacements: {
+            requestId,
+            storageKey: `${requestId}/${safeName}`,
+            mimeType: img.mimeType,
+            sizeBytes: img.sizeBytes,
+          },
+          transaction,
+        }
+      );
+    }
+
+    await transaction.commit();
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Create AI request error:", error);
+    res.status(500).json({ message: "Failed to create AI diagnosis request." });
+    return;
+  }
+
+  try {
+    const { parsed, raw } = await callGeminiDiagnosis({
+      cropName: crop.name,
+      subjectType: crop.subject_type,
+      description,
+      images: images.map((i) => ({ mimeType: i.mimeType, base64: i.base64 })),
+    });
+
+    const answerText = formatAnswerText(parsed);
+    const nextStatus = parsed.recommendTechnician
+      ? "TECHNICIAN_RECOMMENDED"
+      : "AI_COMPLETED";
+
+    await sequelize.query(
+      `
+      INSERT INTO ai_responses (
+        id, ai_request_id, provider, model, prompt_version, answer_text,
+        severity, recommend_technician, confidence, status, raw_response, created_at
+      )
+      VALUES (
+        gen_random_uuid(), :requestId, 'GEMINI', :model, 'v1', :answerText,
+        :severity, :recommendTechnician, :confidence, 'SUCCESS', CAST(:raw AS jsonb), NOW()
+      )
+      `,
+      {
+        replacements: {
+          requestId,
+          model: GEMINI_MODEL,
+          answerText,
+          severity: parsed.severity,
+          recommendTechnician: parsed.recommendTechnician,
+          confidence: parsed.confidence,
+          raw: JSON.stringify(raw),
+        },
+      }
+    );
+
+    await sequelize.query(
+      `UPDATE ai_requests SET status = :status, updated_at = NOW() WHERE id = :requestId`,
+      { replacements: { status: nextStatus, requestId } }
+    );
+
+    res.status(201).json({
+      id: requestId,
+      status: nextStatus,
+      severity: parsed.severity,
+      recommendTechnician: parsed.recommendTechnician,
+      confidence: parsed.confidence,
+      fields: {
+        possibleProblem: parsed.possibleProblem,
+        observations: parsed.observations,
+        safeNextSteps: parsed.safeNextSteps,
+        missingInformation: parsed.missingInformation,
+      },
+    });
+  } catch (error) {
+    console.error("Gemini diagnosis error:", error);
+    await sequelize.query(
+      `UPDATE ai_requests SET status = 'FAILED', updated_at = NOW() WHERE id = :requestId`,
+      { replacements: { requestId } }
+    ).catch(() => {});
+    res.status(502).json({
+      id: requestId,
+      message: "AI analysis failed. Your request was saved and you can book a technician directly.",
+    });
+  }
+}
+
+export async function listMyAiRequests(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  try {
+    const rows = await sequelize.query<{
+      id: string;
+      crop_code: string;
+      crop_name: string;
+      subject_type: string;
+      description: string;
+      status: string;
+      farmer_approved_at: Date | null;
+      created_at: Date;
+      severity: string | null;
+      recommend_technician: boolean | null;
+      answer_text: string | null;
+      image_count: string;
+    }>(
+      `
+      SELECT
+        ar.id,
+        c.code AS crop_code,
+        c.name AS crop_name,
+        c.subject_type::text AS subject_type,
+        ar.description,
+        ar.status::text AS status,
+        ar.farmer_approved_at,
+        ar.created_at,
+        rsp.severity::text AS severity,
+        rsp.recommend_technician,
+        rsp.answer_text,
+        (SELECT COUNT(*)::text FROM ai_request_images img WHERE img.ai_request_id = ar.id) AS image_count
+      FROM ai_requests ar
+      JOIN crops c ON c.id = ar.crop_id
+      LEFT JOIN ai_responses rsp ON rsp.ai_request_id = ar.id
+      WHERE ar.farmer_id = :farmerId
+      ORDER BY ar.created_at DESC
+      `,
+      { replacements: { farmerId }, type: QueryTypes.SELECT }
+    );
+
+    res.status(200).json({
+      requests: rows.map((r) => ({
+        id: r.id,
+        cropCode: r.crop_code,
+        cropName: r.crop_name,
+        subjectType: r.subject_type,
+        description: r.description,
+        status: r.status,
+        approvedAt: r.farmer_approved_at,
+        createdAt: r.created_at,
+        severity: r.severity ?? "UNKNOWN",
+        recommendTechnician: Boolean(r.recommend_technician),
+        answerText: r.answer_text ?? "",
+        fields: parseAnswerText(r.answer_text),
+        imageCount: Number(r.image_count ?? 0),
+      })),
+    });
+  } catch (error) {
+    console.error("List AI requests error:", error);
+    res.status(500).json({ message: "Failed to load AI diagnosis history." });
+  }
+}
+
+export async function getAiRequestById(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  const id = typeof req.params.id === "string" ? req.params.id : "";
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  try {
+    const [row] = await sequelize.query<{
+      id: string;
+      crop_code: string;
+      crop_name: string;
+      subject_type: string;
+      description: string;
+      status: string;
+      farmer_approved_at: Date | null;
+      created_at: Date;
+      severity: string | null;
+      recommend_technician: boolean | null;
+      confidence: string | null;
+      answer_text: string | null;
+    }>(
+      `
+      SELECT
+        ar.id,
+        c.code AS crop_code,
+        c.name AS crop_name,
+        c.subject_type::text AS subject_type,
+        ar.description,
+        ar.status::text AS status,
+        ar.farmer_approved_at,
+        ar.created_at,
+        rsp.severity::text AS severity,
+        rsp.recommend_technician,
+        rsp.confidence::text AS confidence,
+        rsp.answer_text
+      FROM ai_requests ar
+      JOIN crops c ON c.id = ar.crop_id
+      LEFT JOIN ai_responses rsp ON rsp.ai_request_id = ar.id
+      WHERE ar.id = :id AND ar.farmer_id = :farmerId
+      LIMIT 1
+      `,
+      { replacements: { id, farmerId }, type: QueryTypes.SELECT }
+    );
+
+    if (!row) {
+      res.status(404).json({ message: "AI diagnosis request not found." });
+      return;
+    }
+
+    const images = await sequelize.query<{
+      id: string;
+      storage_bucket: string;
+      storage_key: string;
+      mime_type: string;
+      size_bytes: string;
+    }>(
+      `
+      SELECT id, storage_bucket, storage_key, mime_type, size_bytes::text AS size_bytes
+      FROM ai_request_images
+      WHERE ai_request_id = :id
+      ORDER BY created_at ASC
+      `,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+
+    res.status(200).json({
+      request: {
+        id: row.id,
+        cropCode: row.crop_code,
+        cropName: row.crop_name,
+        subjectType: row.subject_type,
+        description: row.description,
+        status: row.status,
+        approvedAt: row.farmer_approved_at,
+        createdAt: row.created_at,
+        severity: row.severity ?? "UNKNOWN",
+        recommendTechnician: Boolean(row.recommend_technician),
+        confidence: row.confidence ? Number(row.confidence) : null,
+        answerText: row.answer_text ?? "",
+        fields: parseAnswerText(row.answer_text),
+        images: images.map((img) => ({
+          id: img.id,
+          name: img.storage_key.split("/").pop() ?? "photo",
+          bucket: img.storage_bucket,
+          mimeType: img.mime_type,
+          sizeBytes: Number(img.size_bytes),
+        })),
+      },
+    });
+  } catch (error) {
+    console.error("Get AI request error:", error);
+    res.status(500).json({ message: "Failed to load AI diagnosis." });
+  }
+}
+
+export async function approveAiRequest(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  const id = typeof req.params.id === "string" ? req.params.id : "";
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  try {
+    const [updated] = await sequelize.query<{ id: string }>(
+      `
+      UPDATE ai_requests
+      SET farmer_approved_at = NOW(), status = 'RESOLVED', updated_at = NOW()
+      WHERE id = :id AND farmer_id = :farmerId
+      RETURNING id
+      `,
+      { replacements: { id, farmerId }, type: QueryTypes.SELECT }
+    );
+
+    if (!updated) {
+      res.status(404).json({ message: "AI diagnosis request not found." });
+      return;
+    }
+    res.status(200).json({ id, status: "RESOLVED" });
+  } catch (error) {
+    console.error("Approve AI request error:", error);
+    res.status(500).json({ message: "Failed to approve diagnosis." });
+  }
+}

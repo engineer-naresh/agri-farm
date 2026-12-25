@@ -3,51 +3,23 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useRef, useState, useSyncExternalStore } from "react";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
+import {
+  ApiError,
+  CropCatalogApiItem,
+  createAiRequestApi,
+  fetchCropCatalog,
+  fetchMyAiRequests,
+  fetchMyBookings,
+} from "@/lib/api";
 import {
   clearPendingDiagnosis,
   readPendingDiagnosis,
 } from "@/lib/auth";
-import {
-  BOOKINGS_KEY,
-  DIAGNOSES_KEY,
-  DIAGNOSIS_CATEGORY_GROUPS,
-  DiagnosisRecord,
-  addDiagnosis,
-  buildPreviewAiDiagnosis,
-  readBookingSummaries,
-  readDiagnoses,
-  resolveDiagnosisCategory,
-} from "@/lib/farmer";
 
 const MAX_IMAGES = 5;
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["image/png", "image/jpeg"]);
-
-function subscribeStorage(callback: () => void) {
-  window.addEventListener("storage", callback);
-  return () => window.removeEventListener("storage", callback);
-}
-
-function getDiagnosesSnapshot(): string {
-  try {
-    return window.localStorage.getItem(DIAGNOSES_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
-
-function getBookingsSnapshot(): string {
-  try {
-    return window.localStorage.getItem(BOOKINGS_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
-
-function getServerSnapshot(): string {
-  return "[]";
-}
 
 interface UploadedPhoto {
   id: string;
@@ -59,41 +31,54 @@ export function FarmerDashboard() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const rawDiagnoses = useSyncExternalStore(
-    subscribeStorage,
-    getDiagnosesSnapshot,
-    getServerSnapshot
-  );
-  const rawBookings = useSyncExternalStore(
-    subscribeStorage,
-    getBookingsSnapshot,
-    getServerSnapshot
-  );
-
-  // Use snapshot lengths directly to trigger reactive updates cleanly
-  const diagnoses = rawDiagnoses ? readDiagnoses() : [];
-  const bookings = rawBookings ? readBookingSummaries() : [];
-
-  const activeBookingsCount = bookings.filter(
-    (b) =>
-      b.status === "PENDING_TECHNICIAN" ||
-      b.status === "ACCEPTED_AWAITING_ADVANCE" ||
-      b.status === "CONFIRMED" ||
-      b.status === "IN_PROGRESS"
-  ).length;
-  const aiRequestsCount = diagnoses.length;
-  const pendingPaymentsCount = bookings.filter(
-    (b) =>
-      (b.status === "ACCEPTED_AWAITING_ADVANCE" && !b.advancePaid) ||
-      (b.status === "COMPLETED" && !b.finalPaid)
-  ).length;
+  const [activeBookingsCount, setActiveBookingsCount] = useState(0);
+  const [aiRequestsCount, setAiRequestsCount] = useState(0);
+  const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0);
+  const [cropOptions, setCropOptions] = useState<CropCatalogApiItem[]>([]);
 
   const [initialDraft] = useState(() => readPendingDiagnosis());
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
-  const [cropType, setCropType] = useState(initialDraft?.category ?? "");
+  const [cropCode, setCropCode] = useState(
+    initialDraft?.category?.split(":")[1] ?? ""
+  );
   const [description, setDescription] = useState(initialDraft?.description ?? "");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      fetchMyBookings().catch(() => ({ bookings: [] })),
+      fetchMyAiRequests().catch(() => ({ requests: [] })),
+      fetchCropCatalog().catch(() => ({ crops: [] })),
+    ]).then(([bookingsRes, aiRes, cropsRes]) => {
+      if (!active) return;
+      const bookings = bookingsRes.bookings;
+      setActiveBookingsCount(
+        bookings.filter(
+          (b) =>
+            b.status === "PENDING_TECHNICIAN" ||
+            b.status === "ACCEPTED_AWAITING_ADVANCE" ||
+            b.status === "CONFIRMED" ||
+            b.status === "IN_PROGRESS"
+        ).length
+      );
+      setPendingPaymentsCount(
+        bookings.filter(
+          (b) =>
+            (b.status === "ACCEPTED_AWAITING_ADVANCE" && !b.advancePaid) ||
+            (b.status === "COMPLETED" && !b.finalPaid)
+        ).length
+      );
+      setAiRequestsCount(aiRes.requests.length);
+      setCropOptions(cropsRes.crops);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const fileList = event.target.files;
@@ -151,7 +136,7 @@ export function FarmerDashboard() {
     setError(null);
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
 
@@ -159,7 +144,7 @@ export function FarmerDashboard() {
       setError("Please add at least 1 PNG or JPEG photo.");
       return;
     }
-    if (!cropType) {
+    if (!cropCode) {
       setError("Please select a crop or animal type.");
       return;
     }
@@ -169,32 +154,30 @@ export function FarmerDashboard() {
       return;
     }
 
-    const { subjectType, label } = resolveDiagnosisCategory(cropType);
-    const preview = buildPreviewAiDiagnosis(subjectType, label, trimmed);
-    const id = `diag_${Date.now()}`;
-
-    const record: DiagnosisRecord = {
-      id,
-      subjectType,
-      categoryValue: cropType,
-      categoryLabel: label,
-      description: trimmed,
-      imageNames: photos.map((p) => p.name),
-      // Keep thumbnail previews compact for localStorage demo flow
-      imagePreviews: photos.map((p) => p.dataUrl),
-      severity: preview.severity,
-      recommendTechnician: preview.recommendTechnician,
-      answerText: preview.answerText,
-      status: preview.recommendTechnician ? "TECHNICIAN_RECOMMENDED" : "AI_COMPLETED",
-      approvedAt: null,
-      createdAt: new Date().toISOString(),
-    };
-
-    addDiagnosis(record);
-    clearPendingDiagnosis();
     setIsSubmitting(true);
-    router.push(`/dashboard/farmer/ai-response?id=${encodeURIComponent(id)}`);
+    try {
+      const result = await createAiRequestApi({
+        cropCode,
+        description: trimmed,
+        images: photos.map((p) => ({ name: p.name, dataUrl: p.dataUrl })),
+      });
+      clearPendingDiagnosis();
+      router.push(
+        `/dashboard/farmer/ai-response?id=${encodeURIComponent(result.id)}`
+      );
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Failed to run AI diagnosis."
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   }
+
+  const cropItems = cropOptions.filter((c) => c.subjectType === "CROP");
+  const animalItems = cropOptions.filter((c) => c.subjectType === "ANIMAL");
 
   const statCards = [
     {
@@ -219,7 +202,6 @@ export function FarmerDashboard() {
 
   return (
     <div className="space-y-6">
-      {/* Top 3 Stat Cards matching wireframe */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {statCards.map((card) => (
           <Link
@@ -242,7 +224,6 @@ export function FarmerDashboard() {
         ))}
       </div>
 
-      {/* Main New Diagnosis Card matching wireframe */}
       <section className="rounded-3xl border border-border bg-surface-solid/85 p-5 shadow-sm sm:p-7">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -259,7 +240,6 @@ export function FarmerDashboard() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-          {/* Photo Previews + Add Photo + square tile */}
           <div>
             <input
               ref={fileInputRef}
@@ -334,34 +314,46 @@ export function FarmerDashboard() {
             </p>
           </div>
 
-          {/* Crop Type dropdown */}
           <div>
             <label
               htmlFor="dashboard-crop-type"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Crop Type
+              Crop / Animal Type
             </label>
             <div className="relative">
               <select
                 id="dashboard-crop-type"
-                value={cropType}
+                value={cropCode}
                 onChange={(e) => {
-                  setCropType(e.target.value);
+                  setCropCode(e.target.value);
                   setError(null);
                 }}
                 className="w-full appearance-none rounded-2xl border border-border bg-background/80 px-4 py-3 pr-10 text-sm text-foreground outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
               >
-                <option value="">Select Crop</option>
-                {DIAGNOSIS_CATEGORY_GROUPS.map((group) => (
-                  <optgroup key={group.label} label={group.label}>
-                    {group.options.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
+                <option value="">
+                  {cropOptions.length === 0
+                    ? "No crops in database catalog yet"
+                    : "Select Crop or Animal"}
+                </option>
+                {cropItems.length > 0 && (
+                  <optgroup label="Crops">
+                    {cropItems.map((option) => (
+                      <option key={option.code} value={option.code}>
+                        {option.name}
                       </option>
                     ))}
                   </optgroup>
-                ))}
+                )}
+                {animalItems.length > 0 && (
+                  <optgroup label="Animals">
+                    {animalItems.map((option) => (
+                      <option key={option.code} value={option.code}>
+                        {option.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <svg
                 aria-hidden="true"
@@ -378,7 +370,6 @@ export function FarmerDashboard() {
             </div>
           </div>
 
-          {/* Description textarea */}
           <div>
             <label
               htmlFor="dashboard-description"
@@ -408,7 +399,6 @@ export function FarmerDashboard() {
             </p>
           )}
 
-          {/* Get AI Answer primary pill button */}
           <button
             type="submit"
             disabled={isSubmitting}

@@ -18,21 +18,19 @@ const CATEGORY_GROUPS = [
   {
     label: "Crops",
     options: [
-      { value: "crop:DHAN", label: "Dhan (Rice)" },
-      { value: "crop:MAKAI", label: "Makai (Maize)" },
-      { value: "crop:GEHU", label: "Gehu (Wheat)" },
-      { value: "crop:VEGETABLES", label: "Vegetables" },
-      { value: "crop:OTHER", label: "Other Crop" },
+      { value: "crop:DHAN", label: "Dhan(Rice)" },
+      { value: "crop:MAKAI", label: "Makai(Maize)" },
+      { value: "crop:GEHU", label: "Gehu(Wheat)" },
+      { value: "crop:OTHER_CROP", label: "Others" },
     ],
   },
   {
     label: "Animals",
     options: [
       { value: "animal:COW", label: "Cow" },
-      { value: "animal:BUFFALO", label: "Buffalo" },
       { value: "animal:GOAT", label: "Goat" },
       { value: "animal:POULTRY", label: "Poultry" },
-      { value: "animal:OTHER", label: "Other Animal" },
+      { value: "animal:OTHER_ANIMAL", label: "Others" },
     ],
   },
 ];
@@ -67,6 +65,7 @@ export function HeroAiInput() {
 
   useEffect(() => {
     return () => {
+      setIsRedirecting(false);
       imagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     };
   }, []);
@@ -163,6 +162,7 @@ export function HeroAiInput() {
     } else {
       router.push("/signup?from=diagnosis");
     }
+    setIsRedirecting(false);
   }
 
   return (

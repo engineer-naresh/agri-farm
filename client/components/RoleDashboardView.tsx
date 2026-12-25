@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import {
   AUTH_SESSION_KEY,
@@ -65,7 +64,6 @@ const ROLE_COPY: Record<
 };
 
 export function RoleDashboardView({ expectedRole }: { expectedRole: UserRole }) {
-  const router = useRouter();
   const rawAuth = useSyncExternalStore(
     subscribeStorage,
     getAuthSnapshot,
@@ -91,7 +89,7 @@ export function RoleDashboardView({ expectedRole }: { expectedRole: UserRole }) 
 
   function handleLogout() {
     clearAuthSession();
-    router.push("/login");
+    window.location.assign("/login");
   }
 
   return (

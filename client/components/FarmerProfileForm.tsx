@@ -2,73 +2,74 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
-  CROP_OPTIONS,
-  CropCode,
+  ApiError,
+  CropCatalogApiItem,
+  fetchFarmerProfile,
+  updateFarmerProfileApi,
+} from "@/lib/api";
+import {
   FARM_SIZE_UNITS,
   FarmSizeUnit,
-  FarmerProfileData,
   NEPAL_PROVINCES,
   NEPAL_PROVINCES_DISTRICTS,
-  readFarmerProfile,
-  saveFarmerProfile,
 } from "@/lib/farmer";
-import { PENDING_SIGNUP_KEY } from "@/lib/auth";
 
 const NEPAL_PHONE_REGEX = /^\+977-?\d{10}$/;
 const ALLOWED_MIME_TYPES = new Set(["image/png", "image/jpeg"]);
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
 
-function getInitialProfile(): FarmerProfileData {
-  const saved = readFarmerProfile();
-  if (saved) return saved;
-
-  let prefillPhone = "+977-";
-  if (typeof window !== "undefined") {
-    try {
-      const rawSignup = window.sessionStorage.getItem(PENDING_SIGNUP_KEY);
-      if (rawSignup) {
-        const parsed = JSON.parse(rawSignup) as { phone?: string };
-        if (parsed.phone) prefillPhone = parsed.phone;
-      }
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  return {
-    fullName: "",
-    phone: prefillPhone,
-    province: "",
-    district: "",
-    crops: ["DHAN"],
-    farmSize: "",
-    farmSizeUnit: "Kattha",
-    photoDataUrl: null,
-    updatedAt: "",
-  };
-}
-
 export function FarmerProfileForm() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [initial] = useState<FarmerProfileData>(() => getInitialProfile());
-  const [fullName, setFullName] = useState(initial.fullName);
-  const [phone, setPhone] = useState(initial.phone);
-  const [province, setProvince] = useState(initial.province);
-  const [district, setDistrict] = useState(initial.district);
-  const [crops, setCrops] = useState<CropCode[]>(initial.crops);
-  const [farmSize, setFarmSize] = useState(initial.farmSize);
-  const [farmSizeUnit, setFarmSizeUnit] = useState<FarmSizeUnit>(
-    initial.farmSizeUnit
-  );
-  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(
-    initial.photoDataUrl
-  );
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("+977-");
+  const [province, setProvince] = useState("");
+  const [district, setDistrict] = useState("");
+  const [crops, setCrops] = useState<string[]>([]);
+  const [cropOptions, setCropOptions] = useState<CropCatalogApiItem[]>([]);
+  const [farmSize, setFarmSize] = useState("");
+  const [farmSizeUnit, setFarmSizeUnit] = useState<FarmSizeUnit>("Kattha");
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchFarmerProfile()
+      .then(({ profile, cropOptions: opts }) => {
+        if (!active) return;
+        setFullName(profile.fullName);
+        setPhone(profile.phone || "+977-");
+        setProvince(profile.province);
+        setDistrict(profile.district);
+        setCrops(profile.crops);
+        setCropOptions(opts);
+        setFarmSize(profile.farmSize);
+        if (FARM_SIZE_UNITS.includes(profile.farmSizeUnit as FarmSizeUnit)) {
+          setFarmSizeUnit(profile.farmSizeUnit as FarmSizeUnit);
+        }
+        setPhotoDataUrl(profile.avatarUrl);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Failed to load profile from database."
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const availableDistricts = province
     ? (NEPAL_PROVINCES_DISTRICTS[province] ?? [])
@@ -101,7 +102,7 @@ export function FarmerProfileForm() {
     event.target.value = "";
   }
 
-  function toggleCrop(code: CropCode) {
+  function toggleCrop(code: string) {
     setError(null);
     setCrops((prev) =>
       prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]
@@ -118,9 +119,10 @@ export function FarmerProfileForm() {
     router.push("/dashboard/farmer");
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setWarning(null);
 
     const trimmedName = fullName.trim();
     if (!trimmedName) {
@@ -140,32 +142,41 @@ export function FarmerProfileForm() {
       setError("Please select your district.");
       return;
     }
-    if (crops.length === 0) {
-      setError("Please select at least one crop you grow.");
-      return;
-    }
     if (farmSize.trim()) {
       const parsedSize = Number(farmSize);
-      if (Number.isNaN(parsedSize) || parsedSize <= 0) {
-        setError("Farm size must be a positive number.");
+      if (Number.isNaN(parsedSize) || parsedSize < 0) {
+        setError("Farm size must be a valid non-negative number.");
         return;
       }
     }
 
-    saveFarmerProfile({
-      fullName: trimmedName,
-      phone: compactPhone,
-      province,
-      district,
-      crops,
-      farmSize: farmSize.trim(),
-      farmSizeUnit,
-      photoDataUrl,
-      updatedAt: new Date().toISOString(),
-    });
-
     setIsSaving(true);
-    router.push("/dashboard/farmer");
+    try {
+      const result = await updateFarmerProfileApi({
+        fullName: trimmedName,
+        phone: compactPhone,
+        province,
+        district,
+        crops,
+        farmSize: farmSize.trim(),
+        farmSizeUnit,
+        avatarUrl: photoDataUrl,
+      });
+
+      if (result.missingCropCodes.length > 0) {
+        setWarning(
+          `Saved profile, but these crops are not in the database catalog yet: ${result.missingCropCodes.join(", ")}.`
+        );
+        return;
+      }
+      router.push("/dashboard/farmer");
+    } catch (err: unknown) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to save profile."
+      );
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   const initials = fullName
@@ -175,6 +186,15 @@ export function FarmerProfileForm() {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
+
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <div className="h-10 w-48 animate-pulse rounded-2xl bg-surface-tint" />
+        <div className="h-80 animate-pulse rounded-3xl bg-surface-tint" />
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -188,7 +208,6 @@ export function FarmerProfileForm() {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
-        {/* Photo + Change Photo button matching wireframe */}
         <div className="flex flex-wrap items-center gap-5">
           <div className="relative flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white bg-gradient-to-br from-surface-tint to-[#cfe8cd] text-2xl font-bold text-primary shadow-md ring-2 ring-accent/25">
             {photoDataUrl ? (
@@ -241,7 +260,6 @@ export function FarmerProfileForm() {
           </div>
         </div>
 
-        {/* Full Name & Phone */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label
@@ -286,7 +304,6 @@ export function FarmerProfileForm() {
           </div>
         </div>
 
-        {/* Province & District */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label
@@ -367,55 +384,52 @@ export function FarmerProfileForm() {
           </div>
         </div>
 
-        {/* My Crops (Dhan, Makai, Gehu pill toggles) */}
         <div>
           <span className="mb-2 block text-xs font-semibold text-muted">
             My Crops
           </span>
-          <div className="flex flex-wrap gap-3">
-            {CROP_OPTIONS.map((crop) => {
-              const selected = crops.includes(crop.code);
-              return (
-                <button
-                  key={crop.code}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => toggleCrop(crop.code)}
-                  className={`btn-agri inline-flex items-center gap-2 border px-6 py-2.5 text-sm font-semibold ${
-                    selected
-                      ? "btn-agri-primary border-transparent text-white"
-                      : "btn-agri-outline border-border bg-surface-solid text-foreground hover:border-accent hover:bg-surface-tint hover:text-primary"
-                  }`}
-                >
-                  {selected && (
-                    <svg
-                      aria-hidden="true"
-                      className="h-4 w-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  )}
-                  <span>{crop.label}</span>
-                  <span
-                    className={`text-xs font-normal ${
-                      selected ? "text-emerald-100" : "text-muted"
+          {cropOptions.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-border bg-background/70 px-4 py-3 text-xs text-muted">
+              No crops in the database catalog yet. Crops added to Supabase will appear here.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-3">
+              {cropOptions.map((crop) => {
+                const selected = crops.includes(crop.code);
+                return (
+                  <button
+                    key={crop.code}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleCrop(crop.code)}
+                    className={`btn-agri inline-flex items-center gap-2 border px-6 py-2.5 text-sm font-semibold ${
+                      selected
+                        ? "btn-agri-primary border-transparent text-white"
+                        : "btn-agri-outline border-border bg-surface-solid text-foreground hover:border-accent hover:bg-surface-tint hover:text-primary"
                     }`}
                   >
-                    ({crop.nepali})
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    {selected && (
+                      <svg
+                        aria-hidden="true"
+                        className="h-4 w-4"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                    <span>{crop.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Farm Size (optional) & Unit (default Kattha) */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label
@@ -486,7 +500,15 @@ export function FarmerProfileForm() {
           </p>
         )}
 
-        {/* Save Profile & Cancel matching wireframe */}
+        {warning && (
+          <p
+            role="status"
+            className="animate-pop-in rounded-2xl border border-amber-200 bg-amber-50/95 px-4 py-2.5 text-xs font-medium text-amber-800"
+          >
+            {warning}
+          </p>
+        )}
+
         <div className="flex flex-wrap items-center gap-3 pt-2">
           <button
             type="submit"

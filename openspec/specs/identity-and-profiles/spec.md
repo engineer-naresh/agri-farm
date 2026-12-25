@@ -6,71 +6,83 @@ Manages user authentication, mandatory Gmail-only account identity, role-based o
 ## Requirements
 
 ### Requirement: Single User Account Model with Gmail-Only Email
-The system SHALL store all users (`FARMER`, `TECHNICIAN`, `ADMIN`) in a single `User` table with role enum enforcement. Every account MUST have a non-null, unique `email` ending with `@gmail.com`. Clients MUST NOT be permitted to register as or promote themselves to `ADMIN`.
+The system SHALL store all users (`FARMER`, `TECHNICIAN`, `ADMIN`) in a single `users` table with `user_role` enum enforcement. Every account MUST have a non-null, unique lowercase `email` ending with `@gmail.com` (enforced by `users_email_uq` and `users_gmail_only_chk`). Clients MUST NOT be permitted to register as or promote themselves to `ADMIN`.
 
 #### Scenario: Register with a valid Gmail address
-- **WHEN** a user signs up or completes Google OAuth with `farmer@gmail.com`
-- **THEN** the system creates or links the `User` record and allows onboarding
+- **WHEN** a user registers with `farmer@gmail.com`
+- **THEN** the system creates the `users` record with a bcrypt `password_hash` and sends a phone OTP challenge
 
 #### Scenario: Reject non-Gmail email address
-- **WHEN** a user attempts to register or authenticate with `user@unknown.com`
+- **WHEN** a user attempts to register or log in with `user@unknown.com`
 - **THEN** the system rejects the request with a validation error indicating only `@gmail.com` addresses are allowed
 
 #### Scenario: Reject missing email address
-- **WHEN** an account creation or OAuth payload lacks an email address
-- **THEN** the system rejects the request because `email` is required
+- **WHEN** an account creation payload lacks an email address
+- **THEN** the system rejects the request because `email` is `NOT NULL`
 
 #### Scenario: Block self-promotion to ADMIN
-- **WHEN** a client sends role `ADMIN` during onboarding or profile update
+- **WHEN** a client sends role `ADMIN` during registration or onboarding
 - **THEN** the system rejects the request and preserves least-privilege authorization; `ADMIN` accounts are created only via controlled seed or invite processes
 
-### Requirement: Google OAuth Identity Linking
-The system SHALL verify Google OAuth tokens server-side (validating issuer and audience), store the stable Google subject identifier (`providerAccountId`) in `AuthAccount` with a unique constraint on `(provider, providerAccountId)`, and MUST NOT store Google access tokens unless a future integration explicitly requires them.
+### Requirement: Email/Password and Session Cookie Authentication
+The system SHALL authenticate users via email + bcrypt-hashed `password_hash` and issue an HTTP-only signed JWT session cookie. Google OAuth columns/tables (`google_id`, `AuthAccount`) are not part of the active 18-table V1 schema and may be reintroduced via a future migration if enabled. Auth form buttons MUST reset their pending/disabled state on navigation and cleanup, and logout MUST clear cached client-side role state so users can immediately sign in again without manually refreshing the page.
 
-#### Scenario: Link Google identity by stable subject ID
-- **WHEN** a user signs in with a valid Google ID token whose email ends in `@gmail.com`
-- **THEN** the system verifies the token server-side, finds or creates the `User` and `AuthAccount` using `(GOOGLE, sub)`, and updates display name or avatar URL as needed
+#### Scenario: Login with valid credentials
+- **WHEN** an active user submits a valid `@gmail.com` email and matching password
+- **THEN** the system sets the signed session cookie and returns the serialized user profile without `password_hash`
+
+#### Scenario: Sign in again immediately after logout
+- **WHEN** an authenticated user logs out and lands on `/login`
+- **THEN** all cached client-side session state is cleared and the Login button is immediately enabled and interactive without requiring a manual page refresh
 
 ### Requirement: Phone OTP Verification
-The system SHALL support phone number verification using short-lived hashed OTP challenges stored in `OtpChallenge`. Plaintext OTPs MUST NOT be persisted. Sending and verification attempts MUST be rate-limited.
+The system SHALL support phone number verification using short-lived hashed OTP challenges stored in `phone_otps` (`user_id` FK, `phone`, `code_hash`, `purpose`, `expires_at`, `consumed_at`, `attempt_count`). Plaintext OTPs MUST NOT be persisted. Sending and verification attempts MUST be rate-limited.
 
 #### Scenario: Verify valid OTP
-- **WHEN** a user submits a matching OTP before `expiresAt` on an unconsumed challenge
-- **THEN** the system marks the challenge consumed, sets `User.phone` (E.164 unique) and `User.phoneVerifiedAt`, and records verification
+- **WHEN** a user submits a matching OTP before `expires_at` on an unconsumed `phone_otps` row
+- **THEN** the system marks `consumed_at`, sets `users.phone` (E.164 unique where not null) and `users.phone_verified_at`, and records verification
 
 #### Scenario: Reject expired or already consumed OTP
 - **WHEN** a user submits an expired or consumed OTP
-- **THEN** the system rejects verification and increments/tracks failed attempts without revealing sensitive metadata
+- **THEN** the system rejects verification and increments `attempt_count` without revealing sensitive metadata
 
 ### Requirement: Role Onboarding and Profiles
-After authentication, a user without a profile SHALL select either `FARMER` or `TECHNICIAN` during onboarding. The system SHALL create `FarmerProfile` or `TechnicianProfile` inside a database transaction.
+After authentication, a user without a profile SHALL select either `FARMER` or `TECHNICIAN` during onboarding. The system SHALL create `farmer_profiles` or `technician_profiles` inside a database transaction.
 
 #### Scenario: Farmer onboarding
-- **WHEN** a new user selects `FARMER` and submits province, district, optional farm size/unit, and crops (`DHAN`, `MAKAI`, `GEHU`, or extensible catalog values stored in `FarmerCrop`)
-- **THEN** the system creates the `FarmerProfile` and `FarmerCrop` records and grants immediate access to farmer features
+- **WHEN** a new user selects `FARMER` and submits province, district, optional farm size/unit, and crops selected from the `crops` catalog (stored in `farmer_crops` M:N join table)
+- **THEN** the system creates the `farmer_profiles` and `farmer_crops` records and grants immediate access to farmer features
 
 #### Scenario: Technician onboarding starts pending
-- **WHEN** a new user selects `TECHNICIAN` and submits specialization(s), experience years, consultation fee (NPR `DECIMAL`, non-negative), province, district, and availability
-- **THEN** the system creates `TechnicianProfile` (without any `bio` field) with `verificationStatus = PENDING`
+- **WHEN** a new user selects `TECHNICIAN` and submits `specialization`, `experience_years`, `consultation_fee` (`INT8` NPR, non-negative), `province`, `district`, and `technician_availability` windows
+- **THEN** the system creates `technician_profiles` (without any `bio` field) with `verification_status = PENDING`
 
 ### Requirement: Technician KYC Documents
-Technicians MUST upload required KYC verification documents to a private Supabase Storage bucket. Metadata SHALL be persisted in `TechnicianDocument` (`documentType`, `storageProvider`, `storageKey`, `mimeType`, `sizeBytes`, `verificationStatus`, review metadata). Private KYC documents MUST only be exposed via short-lived signed URLs to the owning technician and authorized admins.
+Technicians MUST upload required KYC verification documents (`image/png`, `image/jpeg`, or `application/pdf`, up to 10 MB each). Metadata SHALL be persisted in `technician_documents` (`technician_id`, `document_type`, `storage_bucket`, `storage_key`, `mime_type`, `size_bytes`, `created_at`). While Supabase Storage credentials are not yet configured, uploaded file bytes are persisted in nullable `technician_documents.file_data` (`BYTEA`) and streamed exclusively through RBAC-protected endpoints (`GET /api/v1/admin/technicians/:id/documents/:docId` for `ADMIN`, `GET /api/v1/technician/documents/:docId` for the owning `TECHNICIAN`) with `Content-Disposition: inline`, `Cache-Control: private, no-store`, and `X-Content-Type-Options: nosniff`.
 
 #### Scenario: Technician uploads KYC document
-- **WHEN** a technician uploads a valid KYC file (validated by MIME type, file signature, and size limit)
-- **THEN** the system stores the object in a private Supabase bucket, creates a `TechnicianDocument` row with `verificationStatus = PENDING`, and keeps the technician non-bookable until approved
+- **WHEN** a technician uploads a valid KYC file (validated by MIME type, data URL format, and 10 MB size limit)
+- **THEN** the system persists the `technician_documents` row including its file bytes (until Supabase Storage is enabled), preserves previously stored documents on resubmission, and keeps the technician non-bookable until approved
+
+#### Scenario: Admin views submitted KYC document before approval
+- **WHEN** an `ADMIN` clicks View Document or Open Tab on a technician document with stored bytes (`hasFile = true`)
+- **THEN** the backend streams the file inline with its validated MIME type and private no-store headers, and the admin UI renders images or PDFs inside a preview modal
+
+#### Scenario: Legacy KYC document lacks stored file bytes
+- **WHEN** an `ADMIN` views a document submitted before file storage was enabled (`hasFile = false`)
+- **THEN** the admin UI clearly indicates that preview is unavailable and asks the technician to re-upload the document
 
 #### Scenario: Unauthorized user attempts to access KYC document
-- **WHEN** a farmer or another technician requests a technician's KYC document URL
+- **WHEN** a farmer or another technician requests a technician's KYC document endpoint
 - **THEN** the system denies access with an authorization error
 
 ### Requirement: Admin Technician Verification and Audit History
-Administrators SHALL be able to transition technician `verificationStatus` between `PENDING`, `APPROVED`, `REJECTED`, and `SUSPENDED`. Every transition MUST atomically update `TechnicianProfile`, append a `TechnicianStatusHistory` record, write an `AdminAuditLog` entry, and trigger a notification to the technician.
+Administrators SHALL be able to transition technician `verification_status` between `PENDING`, `APPROVED`, `REJECTED`, and `SUSPENDED`. Every transition MUST atomically update `technician_profiles` (`reviewed_by`, `reviewed_at`, `rejection_reason`), append an `admin_action_logs` entry, and insert a `notifications` record for the technician.
 
 #### Scenario: Admin approves a pending technician with verified KYC
 - **WHEN** an admin approves a `PENDING` technician
-- **THEN** the system updates `verificationStatus = APPROVED` with `approvedAt` and `approvedBy`, inserts `TechnicianStatusHistory` and `AdminAuditLog` records inside a transaction, and notifies the technician
+- **THEN** the system updates `verification_status = APPROVED` with `reviewed_at` and `reviewed_by`, inserts an `admin_action_logs` record inside a transaction, and notifies the technician
 
 #### Scenario: Admin rejects or suspends a technician
 - **WHEN** an admin rejects or suspends a technician with a reason
-- **THEN** the system records the transition and reason in `TechnicianStatusHistory` and `AdminAuditLog`, notifies the technician, and immediately prevents the technician from receiving new bookings
+- **THEN** the system saves `rejection_reason` on `technician_profiles`, records the transition and reason in `admin_action_logs`, notifies the technician, and immediately prevents the technician from receiving new bookings

@@ -10,6 +10,14 @@ const VALID_TECH_STATUSES = new Set([
   "SUSPENDED",
 ]);
 
+const ALLOWED_DOC_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "application/pdf",
+]);
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function getSingleParam(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
@@ -175,9 +183,12 @@ export async function listAdminTechnicians(
       storage_key: string;
       mime_type: string | null;
       size_bytes: string | null;
+      has_file: boolean;
     }>(
       `
-      SELECT id, technician_id, document_type, storage_bucket, storage_key, mime_type, size_bytes::text AS size_bytes
+      SELECT id, technician_id, document_type, storage_bucket, storage_key,
+             mime_type, size_bytes::text AS size_bytes,
+             (file_data IS NOT NULL) AS has_file
       FROM technician_documents
       ORDER BY created_at DESC
       `,
@@ -227,14 +238,76 @@ export async function listAdminTechnicians(
           id: doc.id,
           name: doc.storage_key.split("/").pop() ?? doc.document_type,
           docType: doc.document_type,
+          mimeType: doc.mime_type ?? "application/octet-stream",
           sizeBytes: doc.size_bytes ? Number(doc.size_bytes) : null,
           bucket: doc.storage_bucket,
+          hasFile: Boolean(doc.has_file),
         })),
       })),
     });
   } catch (error) {
     console.error("Admin list technicians error:", error);
     res.status(500).json({ message: "Failed to load technicians." });
+  }
+}
+
+export async function getAdminTechnicianDocumentFile(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const techId = getSingleParam(req.params.id);
+  const docId = getSingleParam(req.params.docId);
+
+  if (!UUID_REGEX.test(techId) || !UUID_REGEX.test(docId)) {
+    res.status(400).json({ message: "Invalid technician or document ID." });
+    return;
+  }
+
+  try {
+    const [doc] = await sequelize.query<{
+      storage_key: string;
+      document_type: string;
+      mime_type: string | null;
+      file_data: Buffer | null;
+    }>(
+      `
+      SELECT storage_key, document_type, mime_type, file_data
+      FROM technician_documents
+      WHERE id = :docId AND technician_id = :techId
+      LIMIT 1
+      `,
+      { replacements: { docId, techId }, type: QueryTypes.SELECT }
+    );
+
+    if (!doc) {
+      res.status(404).json({ message: "Document not found." });
+      return;
+    }
+    if (!doc.file_data) {
+      res.status(404).json({
+        message:
+          "Document file bytes were not saved when this technician submitted (submitted before document storage was enabled). Ask the technician to re-upload.",
+      });
+      return;
+    }
+
+    const mimeType =
+      doc.mime_type && ALLOWED_DOC_MIME_TYPES.has(doc.mime_type)
+        ? doc.mime_type
+        : "application/octet-stream";
+    const safeName =
+      (doc.storage_key.split("/").pop() ?? doc.document_type)
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 120) || "document";
+
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.status(200).send(doc.file_data);
+  } catch (error) {
+    console.error("Admin get technician document error:", error);
+    res.status(500).json({ message: "Failed to load verification document." });
   }
 }
 

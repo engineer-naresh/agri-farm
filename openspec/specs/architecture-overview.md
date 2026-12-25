@@ -1,7 +1,7 @@
 # Agri-Farm (Agro Clinic) — Architecture & System Overview
 
 **Version:** 1.0.0  
-**Status:** Target V1 baseline (repo currently at initial skeleton)  
+**Status:** Active V1 baseline (reconciled with live 18-table Supabase PostgreSQL schema)  
 **Stack:** PostgreSQL + Sequelize 6 (`sequelize-cli`) + Express 5 (TypeScript, ESM) + Next.js 16.4.6 / React 19.3 / Tailwind CSS 4.3 + Supabase Storage
 
 ---
@@ -27,15 +27,17 @@ AI output is **informational guidance, not a confirmed diagnosis**. The farmer r
 | Frontend | **Next.js 16.4.6** (App Router, React 19.3, Tailwind CSS 4.3, `pnpm`). |
 | Backend | **Express 5.3 + TypeScript 7** (`type: "module"`, `pnpm`). |
 | Roles | Single `User` table with enum `FARMER`, `TECHNICIAN`, `ADMIN`. No client self-promotion to `ADMIN`. |
-| Auth & Email | Google OAuth + Phone OTP. **`email` is required (non-null, unique) and restricted to `@gmail.com` only.** Store OAuth links in `AuthAccount`; never store plaintext OTPs or unnecessary Google access tokens. |
-| Technician KYC | Technicians submit private **KYC documents** (`TechnicianDocument`) before approval. No `bio` field on `TechnicianProfile`. |
-| Problem Scope | **Crop and Animal** issues; PNG/JPEG only; max **5 images** per diagnosis. |
-| AI Caching | When a farmer approves an AI response, save/cache the prompt and approved answer for history and faster subsequent lookups. |
-| Storage | **Supabase Storage**. Private buckets + short-lived signed URLs for diagnosis, chat, and KYC files; public bucket only for landing-page showcase assets. |
-| Booking & Payments | **20% advance** requested **only after technician accepts**; **80% final** requested at/after completion. Separate `Payment` rows for installments and retry attempts. Providers: `ESEWA`, `KHALTI`, `QR` (manual admin verification for QR; server-side verification for eSewa/Khalti). |
-| Consultation Chat | One `ChatRoom` per booking; text and image messages only (no voice/video in V1). |
-| Reviews | One 1–5 star review per completed booking by the booking's farmer. |
-| Notifications | In-app `Notification` records + email (Gmail) delivery tracking. SMS delivery can be plugged in behind the notification service interface. |
+| Auth & Email | Email + password + JWT session cookie + Phone OTP (`phone_otps`). **`email` is required (non-null, unique lowercase) and restricted to `@gmail.com` only.** Plaintext OTPs are never stored (`code_hash` only). |
+| Technician KYC | Technicians submit private **KYC documents** (`technician_documents`) before approval. No `bio` field on `technician_profiles`. |
+| Problem Scope | **Crop and Animal** issues modeled through the `crops` catalog (`subject_type`: `CROP` / `ANIMAL`); PNG/JPEG only; max **5 images** per diagnosis (`ai_request_images`). |
+| AI Caching | Farmer approval timestamp is stored on `ai_requests.farmer_approved_at`; AI output is stored 1:1 in `ai_responses`. |
+| AI & Body Limit | Default Gemini model is **`gemini-3.5-flash-lite`** (overridable via `GEMINI_MODEL`), extracting non-thought text parts. Express JSON payload limit is `30mb` for base64 image and KYC uploads. |
+| Storage | **Supabase Storage** (target). Private buckets (`storage_bucket` + `storage_key`) + short-lived signed URLs for diagnosis, chat, and KYC files (no static `url` column stored on `ai_request_images`). Until Supabase Storage credentials are configured, `technician_documents.file_data` (`BYTEA`) provides transitional private server-side storage for admin KYC review. |
+| Booking & Payments | **20% advance** requested **only after technician accepts**; **80% final** requested at/after completion. Monetary fields use `INT8` whole NPR (matching current runtime and seed scripts). Separate `payments` rows for installments and retry attempts. Providers: `ESEWA`, `KHALTI`, `QR` (manual admin verification for QR; server-side verification for eSewa/Khalti). |
+| Consultation Chat | One `chat_rooms` record per booking; text and image `messages` only (no voice/video in V1). |
+| Reviews | One 1–5 star review per completed booking by the booking's farmer (`reviews`). |
+| Notifications | In-app `notifications` records + email/SMS channel tracking. |
+| Audit Logs | Single canonical `admin_action_logs` table (duplicate unused `admin_audit_logs` table removed). |
 
 ---
 
@@ -95,39 +97,40 @@ As of exploration, the repository is an early skeleton:
 
 ---
 
-## 5. Sequelize Data Model (22 Entities)
+## 5. PostgreSQL Data Model (18 Canonical ERD Tables)
+
+All 18 tables are managed via `sequelize-cli` migrations in `backend/src/migrations/`. The duplicate `admin_audit_logs` table, unused `users.google_id` column, redundant `ai_request_images.url` column, conflicting `users` CHECK constraints, and duplicate `users_role_is_active_idx` index were removed in `202612240002-reconcile-erd-schema.cjs`.
 
 ### Identity, Profiles & KYC
-1. `User` — `id` (UUID PK), `role` (`FARMER`/`TECHNICIAN`/`ADMIN`), `name`, `email` (NOT NULL, UNIQUE, must match `@gmail.com`), `phone` (nullable, UNIQUE, E.164), `phoneVerifiedAt`, `avatarUrl`, `isActive`, timestamps.
-2. `AuthAccount` — `id`, `userId` (FK), `provider` (`GOOGLE`), `providerAccountId` (Google `sub`), `createdAt`. Unique `(provider, providerAccountId)`.
-3. `OtpChallenge` — `id`, `userId` (nullable FK), `phone`, `codeHash`, `purpose`, `expiresAt`, `consumedAt`, `attemptCount`, `createdAt`.
-4. `FarmerProfile` — `userId` (PK/FK), `province`, `district`, `farmSize` (nullable DECIMAL), `farmSizeUnit` (nullable).
-5. `FarmerCrop` — `id`, `farmerId` (FK), `crop` (extensible; initial: `DHAN`, `MAKAI`, `GEHU`), `createdAt`.
-6. `TechnicianProfile` — `userId` (PK/FK), `experienceYears`, `consultationFee` (DECIMAL, NPR), `province`, `district`, `serviceArea` (nullable), `verificationStatus` (`PENDING`/`APPROVED`/`REJECTED`/`SUSPENDED`), `availabilityStatus` (`AVAILABLE`/`UNAVAILABLE`), `approvedAt`, `approvedBy`, timestamps. **No `bio` field.**
-7. `TechnicianSpecialization` — `id`, `technicianId` (FK), `specialization`.
-8. `TechnicianAvailability` — `id`, `technicianId` (FK), `dayOfWeek`, `startTime`, `endTime`.
-9. `TechnicianDocument` — `id`, `technicianId` (FK), `documentType`, `storageProvider` (`SUPABASE`), `storageKey`, `mimeType`, `sizeBytes`, `verificationStatus` (`PENDING`/`APPROVED`/`REJECTED`), `reviewedBy` (nullable FK), `reviewNote` (nullable), `createdAt`, `updatedAt`. Stored in **private** bucket only.
-10. `TechnicianStatusHistory` — `id`, `technicianId` (FK), `actorId` (FK), `oldStatus`, `newStatus`, `reason`, `createdAt`.
+1. `users` — `id` (UUID PK), `role` (`user_role`), `name`, `email` (NOT NULL, unique lowercase, `@gmail.com` CHECK), `password_hash` (nullable), `phone` (nullable, unique where not null), `phone_verified_at` (nullable), `avatar_url` (nullable), `is_active` (bool), `created_at`, `updated_at`.
+2. `phone_otps` — `id` (UUID PK), `user_id` (FK -> `users.id`), `phone`, `code_hash`, `purpose`, `expires_at`, `consumed_at` (nullable), `attempt_count` (`>= 0`), `created_at`.
+3. `farmer_profiles` — `user_id` (PK/FK -> `users.id`), `province` (nullable), `district` (nullable), `farm_size` (nullable NUMERIC `>= 0`), `farm_size_unit` (nullable), `created_at`, `updated_at`.
+4. `crops` — `id` (UUID PK), `code` (UNIQUE), `name`, `subject_type` (`subject_type`: `CROP`/`ANIMAL`), `is_active` (bool), `created_at`.
+5. `farmer_crops` — `farmer_id` (FK -> `farmer_profiles.user_id`), `crop_id` (FK -> `crops.id`), `created_at`. Composite PK `(farmer_id, crop_id)`.
+6. `technician_profiles` — `user_id` (PK/FK -> `users.id`), `specialization`, `experience_years` (INT4 `>= 0`), `consultation_fee` (INT8 `>= 0`, NPR), `province` (nullable), `district` (nullable), `verification_status` (`verification_status`), `availability_status` (`availability_status`), `reviewed_by` (nullable FK -> `users.id`), `reviewed_at` (nullable), `rejection_reason` (nullable), `created_at`, `updated_at`. **No `bio` field.**
+7. `technician_documents` — `id` (UUID PK), `technician_id` (FK -> `technician_profiles.user_id`), `document_type`, `storage_bucket`, `storage_key`, `mime_type` (nullable), `size_bytes` (nullable INT8 `>= 0`), `file_data` (nullable BYTEA — transitional private store until Supabase Storage credentials are configured, added in `202612250001-add-file-data-to-technician-documents.cjs`), `created_at`. Served only through RBAC-protected endpoints (`ADMIN` or owning `TECHNICIAN`).
+8. `technician_availability` — `id` (UUID PK), `technician_id` (FK -> `technician_profiles.user_id`), `day_of_week` (INT2 0–6), `start_time` (TIME), `end_time` (TIME, `> start_time`), `created_at`.
 
-### Diagnosis & AI
-11. `Diagnosis` — `id`, `farmerId` (FK), `subjectType` (`CROP`/`ANIMAL`), `cropType` (nullable), `animalType` (nullable), `description`, `status` (`SUBMITTED`/`AI_PROCESSING`/`AI_COMPLETED`/`TECHNICIAN_RECOMMENDED`/`BOOKED`/`RESOLVED`/`CLOSED`/`FAILED`), `createdAt`, `updatedAt`.
-12. `DiagnosisImage` — `id`, `diagnosisId` (FK), `storageProvider`, `storageKey`, `url` (or signed-URL reference), `mimeType`, `sizeBytes`, `createdAt`. Max 5 per diagnosis.
-13. `AIAnalysis` — `id`, `diagnosisId` (FK), `provider` (`GEMINI`/`OPENROUTER`/`GROQ`/`OTHER`), `model`, `promptVersion`, `answerText`, `severity` (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`/`UNKNOWN`), `recommendTechnician`, `confidence` (nullable), `status` (`PENDING`/`SUCCESS`/`FAILED`), `cacheHit` (boolean), `cachedEntryId` (nullable FK), `farmerApprovedAt` (nullable), `rawResponse` (JSONB nullable, no PII), `createdAt`. Append-only.
-14. `AIApprovedCache` — `id`, `subjectType` (`CROP`/`ANIMAL`), `categoryType` (crop or animal type), `normalizedPrompt`, `promptHash` (indexed), `sourceAnalysisId` (FK), `approvedAnswerText`, `severity`, `recommendTechnician`, `hitCount`, `isActive`, `createdAt`, `updatedAt`.
+### AI Requests & Responses
+9. `ai_requests` — `id` (UUID PK), `farmer_id` (FK -> `users.id`), `crop_id` (FK -> `crops.id`), `description`, `status` (`request_status`), `farmer_approved_at` (nullable), `created_at`, `updated_at`.
+10. `ai_request_images` — `id` (UUID PK), `ai_request_id` (FK -> `ai_requests.id`), `storage_bucket`, `storage_key`, `mime_type` (`image/jpeg` or `image/png`), `size_bytes` (INT8 `> 0`), `created_at`. (Static `url` removed; use signed URLs.)
+11. `ai_responses` — `id` (UUID PK), `ai_request_id` (UNIQUE FK -> `ai_requests.id`), `provider`, `model` (nullable), `prompt_version` (nullable), `answer_text` (nullable), `severity` (`severity_level`), `recommend_technician` (bool), `confidence` (nullable NUMERIC 0–1), `status` (`ai_status`), `raw_response` (nullable JSONB), `created_at`.
 
-### Booking, Chat & Consultation
-15. `Booking` — `id`, `diagnosisId` (FK), `farmerId` (FK), `technicianId` (FK), `scheduledStartAt`, `scheduledEndAt`, `consultationFeeSnapshot` (DECIMAL), `advanceAmount` (DECIMAL, 20%), `finalAmount` (DECIMAL, 80%), `status`, `farmerNote` (nullable), `resolutionOutcome` (nullable), `acceptedAt`, `rejectedAt`, `completedAt`, `cancelledAt`, timestamps.
-16. `ChatRoom` — `id`, `bookingId` (UNIQUE FK), `isActive` (boolean), `createdAt`.
-17. `ChatMessage` — `id`, `chatRoomId` (FK), `senderId` (FK), `messageType` (`TEXT`/`IMAGE`), `content` (nullable), `readAt` (nullable), `createdAt`.
-18. `ChatMessageImage` — `id`, `messageId` (FK), `storageProvider`, `storageKey`, `url`, `mimeType`, `sizeBytes`.
-
-### Money & Feedback
-19. `Payment` — `id`, `bookingId` (FK), `paymentType` (`ADVANCE`/`FINAL`), `provider` (`ESEWA`/`KHALTI`/`QR`), `amount` (DECIMAL), `currency` (default `NPR`), `transactionId` (nullable), `idempotencyKey` (UNIQUE), `status` (`PENDING`/`SUCCESS`/`FAILED`), `verifiedAt`, `failureReason`, timestamps. Partial unique index in SQL migration: at most one `SUCCESS` row per `(bookingId, paymentType)`.
-20. `Review` — `id`, `bookingId` (UNIQUE FK), `farmerId` (FK), `technicianId` (FK), `rating` (1–5), `comment` (nullable), `createdAt`.
+### Booking, Payments, Chat & Reviews
+12. `bookings` — `id` (UUID PK), `ai_request_id` (nullable FK -> `ai_requests.id` ON DELETE SET NULL), `farmer_id` (FK -> `users.id`), `technician_id` (FK -> `users.id`), `scheduled_start_at`, `scheduled_end_at` (`> scheduled_start_at`), `consultation_fee_snapshot` (INT8 `>= 0`), `advance_amount` (INT8 `>= 0`), `final_amount` (INT8 `>= 0`), `status` (`booking_status`), `farmer_note` (nullable), `accepted_at`, `rejected_at`, `completed_at`, `cancelled_at`, `advance_due_at`, `created_at`, `updated_at`. Checks: `advance_amount + final_amount = consultation_fee_snapshot`, `farmer_id <> technician_id`.
+13. `payments` — `id` (UUID PK), `booking_id` (FK -> `bookings.id`), `payment_type` (`payment_type`: `ADVANCE`/`FINAL`), `provider` (`payment_provider`: `ESEWA`/`KHALTI`/`QR`), `amount` (INT8 `>= 0`), `currency` (CHAR(3), default `'NPR'`), `transaction_id` (nullable), `idempotency_key` (UNIQUE), `status` (`payment_status`), `verified_at` (nullable), `failure_reason` (nullable), `created_at`, `updated_at`.
+14. `chat_rooms` — `id` (UUID PK), `booking_id` (UNIQUE FK -> `bookings.id`), `created_at`.
+15. `messages` — `id` (UUID PK), `chat_room_id` (FK -> `chat_rooms.id`), `sender_id` (FK -> `users.id`), `message_type` (`message_type`: `TEXT`/`IMAGE`), `content` (nullable), `image_bucket` (nullable), `image_storage_key` (nullable), `image_mime_type` (nullable), `read_at` (nullable), `created_at`.
+16. `reviews` — `id` (UUID PK), `booking_id` (UNIQUE FK -> `bookings.id`), `farmer_id` (FK -> `users.id`), `technician_id` (FK -> `users.id`), `rating` (INT2 1–5), `comment` (nullable), `created_at`.
 
 ### Platform Operations
-21. `Notification` — `id`, `userId` (FK), `type`, `title`, `body`, `channel` (`IN_APP`/`EMAIL`/`SMS`), `status` (`PENDING`/`SENT`/`FAILED`/`READ`), `relatedEntityType`, `relatedEntityId`, `sentAt`, `readAt`, `createdAt`.
-22. `AdminAuditLog` — `id`, `adminId` (FK), `action`, `entityType`, `entityId`, `reason`, `metadata` (JSONB), `createdAt`.
+17. `notifications` — `id` (UUID PK), `user_id` (FK -> `users.id`), `type`, `title`, `body` (nullable), `channel` (`notification_channel`: `IN_APP`/`EMAIL`/`SMS`), `status` (`notification_status`: `PENDING`/`SENT`/`FAILED`/`READ`), `related_entity_type` (nullable), `related_entity_id` (nullable UUID), `sent_at` (nullable), `read_at` (nullable), `created_at`.
+18. `admin_action_logs` — `id` (UUID PK), `admin_id` (FK -> `users.id`), `action`, `entity_type`, `entity_id` (nullable UUID), `reason` (nullable), `metadata` (nullable JSONB), `created_at`.
+
+### ERD Relationships Summary
+- **1:1 (5):** `users` <-> `farmer_profiles`, `users` <-> `technician_profiles`, `ai_requests` <-> `ai_responses`, `bookings` <-> `chat_rooms`, `bookings` <-> `reviews`.
+- **1:N (19):** `users` -> `phone_otps`, `users` -> `technician_profiles` (`reviewed_by`), `farmer_profiles` -> `farmer_crops`, `crops` -> `farmer_crops`, `technician_profiles` -> `technician_documents`, `technician_profiles` -> `technician_availability`, `users` -> `ai_requests`, `crops` -> `ai_requests`, `ai_requests` -> `ai_request_images`, `users` -> `bookings` (`farmer_id`), `users` -> `bookings` (`technician_id`), `ai_requests` -> `bookings` (optional `ai_request_id`), `bookings` -> `payments`, `chat_rooms` -> `messages`, `users` -> `messages`, `users` -> `reviews` (`farmer_id`), `users` -> `reviews` (`technician_id`), `users` -> `notifications`, `users` -> `admin_action_logs`.
+- **M:N (1):** `farmer_profiles` <-> `crops` via `farmer_crops`.
 
 ---
 
@@ -159,18 +162,22 @@ As of exploration, the repository is an early skeleton:
 
 ## 7. Key Indexes & Constraints
 
-- `User(role, isActive)`; unique `User(email)` (NOT NULL, `@gmail.com` check); unique `User(phone)` where not null.
-- Unique `AuthAccount(provider, providerAccountId)`.
-- `TechnicianProfile(verificationStatus, availabilityStatus, district)`.
-- `TechnicianDocument(technicianId, verificationStatus)`.
-- `Diagnosis(farmerId, createdAt)`.
-- `AIAnalysis(diagnosisId, createdAt)`; `AIApprovedCache(subjectType, categoryType, promptHash)`.
-- `Booking(technicianId, scheduledStartAt, status)` and `Booking(farmerId, createdAt)`.
-- `Payment(bookingId, paymentType, status)`; unique `Payment(idempotencyKey)`; partial unique SQL index on `(bookingId, paymentType) WHERE status = 'SUCCESS'`.
-- Unique `ChatRoom(bookingId)`; `ChatMessage(chatRoomId, createdAt)`.
-- Unique `Review(bookingId)`.
-- `Notification(userId, status, createdAt)`.
-- CHECK constraints: rating 1–5; experienceYears >= 0; money fields >= 0; crop/animal consistency on `Diagnosis`.
+- `users`: `users_role_active_idx` on `(role, is_active)`; unique `users_email_uq` on `LOWER(email)` (NOT NULL, `users_gmail_only_chk` regex check); partial unique `users_phone_uq` on `phone WHERE phone IS NOT NULL`.
+- `phone_otps`: `(user_id, created_at DESC)`, `(phone, expires_at)`.
+- `farmer_crops`: composite PK `(farmer_id, crop_id)`, index on `crop_id`.
+- `technician_profiles`: `technician_search_idx` on `(verification_status, availability_status, district)`, `technician_reviewer_idx` on `reviewed_by`.
+- `technician_documents`: `(technician_id)`.
+- `technician_availability`: `(technician_id, day_of_week)`, CHECK `end_time > start_time`, `day_of_week BETWEEN 0 AND 6`.
+- `ai_requests`: `(farmer_id, created_at DESC)`, `(crop_id)`.
+- `ai_request_images`: `(ai_request_id)`, MIME check (`image/jpeg`, `image/png`), `size_bytes > 0`.
+- `ai_responses`: UNIQUE `(ai_request_id)`, `confidence` between 0 and 1.
+- `bookings`: `(technician_id, scheduled_start_at, status)`, `(farmer_id, created_at DESC)`, `(ai_request_id)`, GiST exclusion constraint `bookings_no_overlap` preventing overlapping active bookings (`ACCEPTED_AWAITING_ADVANCE`, `CONFIRMED`, `IN_PROGRESS`), CHECKs for money sum, distinct parties, and valid time range.
+- `payments`: `(booking_id, payment_type, status)`, UNIQUE `(idempotency_key)`, partial unique `payments_one_success_uq` on `(booking_id, payment_type) WHERE status = 'SUCCESS'`, partial unique `payments_txn_uq` on `(provider, transaction_id) WHERE transaction_id IS NOT NULL`.
+- `chat_rooms`: UNIQUE `(booking_id)`.
+- `messages`: `(chat_room_id, created_at)`, CHECK ensuring `TEXT` has non-empty `content` and no image key, and `IMAGE` has `image_storage_key`.
+- `reviews`: UNIQUE `(booking_id)`, `(technician_id, created_at DESC)`, CHECK `rating BETWEEN 1 AND 5`.
+- `notifications`: `(user_id, status, created_at DESC)`.
+- `admin_action_logs`: `(admin_id, created_at DESC)`, `(entity_type, entity_id)`.
 
 ---
 
@@ -185,8 +192,9 @@ As of exploration, the repository is an early skeleton:
 | GET/PATCH | `/farmer/profile` | Maintain farmer profile & crops |
 | GET/PATCH | `/technician/profile` | Maintain technician profile & availability |
 | POST/GET | `/technician/kyc-documents` | Upload/list private KYC documents |
+| GET | `/technician/documents/:docId` | Stream owning technician's private KYC document inline |
 | GET | `/admin/technicians?status=PENDING` | List technician applications |
-| GET | `/admin/technicians/:id/kyc-documents` | View signed URLs for KYC review |
+| GET | `/admin/technicians/:id/documents/:docId` | Stream technician KYC document inline for admin review |
 | PATCH | `/admin/technicians/:id/status` | Approve / reject / suspend technician |
 | POST | `/diagnoses` | Create crop/animal diagnosis |
 | POST | `/diagnoses/:id/images` | Attach up to 5 PNG/JPEG images |

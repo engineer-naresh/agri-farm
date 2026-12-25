@@ -1,26 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import {
-  BOOKINGS_KEY,
-  DIAGNOSES_KEY,
-  DiagnosisRecord,
-} from "@/lib/farmer";
+  AiRequestApiItem,
+  ApiError,
+  BookingApiItem,
+  fetchMyAiRequests,
+  fetchMyBookings,
+} from "@/lib/api";
 
 type HistoryTab = "ai" | "consultations" | "payments";
-
-interface StoredBooking {
-  id: string;
-  cropLabel?: string;
-  description?: string;
-  status: string;
-  createdAt?: string;
-  advanceAmount?: number;
-  finalAmount?: number;
-  advancePaid?: boolean;
-  finalPaid?: boolean;
-}
 
 interface HistoryRow {
   id: string;
@@ -32,32 +22,7 @@ interface HistoryRow {
   actionHref: string;
 }
 
-function subscribeStorage(callback: () => void) {
-  window.addEventListener("storage", callback);
-  return () => window.removeEventListener("storage", callback);
-}
-
-function getDiagnosesSnapshot(): string {
-  try {
-    return window.localStorage.getItem(DIAGNOSES_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
-
-function getBookingsSnapshot(): string {
-  try {
-    return window.localStorage.getItem(BOOKINGS_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
-
-function getServerSnapshot(): string {
-  return "[]";
-}
-
-function formatDate(iso?: string): string {
+function formatDate(iso?: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -67,16 +32,12 @@ function formatDate(iso?: string): string {
   return `${year}/${month}/${day}`;
 }
 
-function extractShortCrop(label: string): string {
-  const parts = label.split("—");
-  return (parts[1] ?? label).trim();
-}
-
-function statusPillForDiagnosis(status: DiagnosisRecord["status"]): {
+function statusPillForDiagnosis(status: string): {
   label: string;
   className: string;
 } {
   switch (status) {
+    case "RESOLVED":
     case "APPROVED":
       return {
         label: "Approved",
@@ -91,6 +52,11 @@ function statusPillForDiagnosis(status: DiagnosisRecord["status"]): {
       return {
         label: "Tech Rec.",
         className: "border-orange-300 bg-orange-50 text-orange-800",
+      };
+    case "FAILED":
+      return {
+        label: "Failed",
+        className: "border-red-200 bg-red-50 text-red-700",
       };
     default:
       return {
@@ -144,32 +110,34 @@ const TABS: Array<{ key: HistoryTab; label: string }> = [
 export function FarmerHistoryView() {
   const [activeTab, setActiveTab] = useState<HistoryTab>("ai");
   const [searchQuery, setSearchQuery] = useState("");
+  const [diagnoses, setDiagnoses] = useState<AiRequestApiItem[]>([]);
+  const [bookings, setBookings] = useState<BookingApiItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const rawDiagnoses = useSyncExternalStore(
-    subscribeStorage,
-    getDiagnosesSnapshot,
-    getServerSnapshot
-  );
-  const rawBookings = useSyncExternalStore(
-    subscribeStorage,
-    getBookingsSnapshot,
-    getServerSnapshot
-  );
-
-  let diagnoses: DiagnosisRecord[] = [];
-  let bookings: StoredBooking[] = [];
-  try {
-    const parsedD = JSON.parse(rawDiagnoses);
-    if (Array.isArray(parsedD)) diagnoses = parsedD as DiagnosisRecord[];
-  } catch {
-    diagnoses = [];
-  }
-  try {
-    const parsedB = JSON.parse(rawBookings);
-    if (Array.isArray(parsedB)) bookings = parsedB as StoredBooking[];
-  } catch {
-    bookings = [];
-  }
+  useEffect(() => {
+    let active = true;
+    Promise.all([fetchMyAiRequests(), fetchMyBookings()])
+      .then(([aiRes, bookRes]) => {
+        if (!active) return;
+        setDiagnoses(aiRes.requests);
+        setBookings(bookRes.bookings);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Failed to load history from database."
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   let rows: HistoryRow[] = [];
 
@@ -179,7 +147,7 @@ export function FarmerHistoryView() {
       return {
         id: d.id,
         date: formatDate(d.approvedAt ?? d.createdAt),
-        crop: extractShortCrop(d.categoryLabel),
+        crop: d.cropName,
         problem: d.description,
         statusLabel: pill.label,
         statusClass: pill.className,
@@ -192,8 +160,8 @@ export function FarmerHistoryView() {
       return {
         id: b.id,
         date: formatDate(b.createdAt),
-        crop: b.cropLabel ? extractShortCrop(b.cropLabel) : "Crop",
-        problem: b.description ?? "Scheduled consultation",
+        crop: b.technicianSpecialization || "Consultation",
+        problem: b.farmerNote || `Session with ${b.technicianName}`,
         statusLabel: pill.label,
         statusClass: pill.className,
         actionHref: "/dashboard/farmer/bookings",
@@ -202,24 +170,22 @@ export function FarmerHistoryView() {
   } else {
     rows = bookings.flatMap((b) => {
       const items: HistoryRow[] = [];
-      if (b.advanceAmount !== undefined) {
-        items.push({
-          id: `${b.id}-adv`,
-          date: formatDate(b.createdAt),
-          crop: b.cropLabel ? extractShortCrop(b.cropLabel) : "Booking",
-          problem: `Advance (20%) · NPR ${b.advanceAmount}`,
-          statusLabel: b.advancePaid ? "Paid" : "Pending",
-          statusClass: b.advancePaid
-            ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-            : "border-amber-300 bg-amber-50 text-amber-800",
-          actionHref: "/dashboard/farmer/bookings",
-        });
-      }
-      if (b.finalAmount !== undefined && (b.status === "COMPLETED" || b.finalPaid)) {
+      items.push({
+        id: `${b.id}-adv`,
+        date: formatDate(b.createdAt),
+        crop: b.technicianName,
+        problem: `Advance (20%) · NPR ${b.advanceAmount}`,
+        statusLabel: b.advancePaid ? "Paid" : "Pending",
+        statusClass: b.advancePaid
+          ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+          : "border-amber-300 bg-amber-50 text-amber-800",
+        actionHref: "/dashboard/farmer/bookings",
+      });
+      if (b.status === "COMPLETED" || b.finalPaid) {
         items.push({
           id: `${b.id}-fin`,
           date: formatDate(b.createdAt),
-          crop: b.cropLabel ? extractShortCrop(b.cropLabel) : "Booking",
+          crop: b.technicianName,
           problem: `Final (80%) · NPR ${b.finalAmount}`,
           statusLabel: b.finalPaid ? "Paid" : "Pending",
           statusClass: b.finalPaid
@@ -262,7 +228,12 @@ export function FarmerHistoryView() {
         </Link>
       </div>
 
-      {/* Centered Search Bar matching wireframe */}
+      {error && (
+        <div className="rounded-3xl border border-red-200 bg-red-50 p-4 text-xs font-medium text-red-700">
+          {error}
+        </div>
+      )}
+
       <div className="mx-auto max-w-xl">
         <div className="relative">
           <svg
@@ -289,7 +260,6 @@ export function FarmerHistoryView() {
         </div>
       </div>
 
-      {/* 3 Category Tabs matching wireframe */}
       <div
         role="tablist"
         aria-label="History categories"
@@ -316,9 +286,10 @@ export function FarmerHistoryView() {
         })}
       </div>
 
-      {/* Table matching wireframe columns: Date | Crop | Problem | Status | Action */}
       <div className="overflow-hidden rounded-3xl border border-border bg-surface-solid/90 shadow-xs">
-        {filteredRows.length === 0 ? (
+        {loading ? (
+          <div className="p-8 text-center text-sm text-muted">Loading history...</div>
+        ) : filteredRows.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-semibold text-foreground">
               No {activeTab === "ai" ? "AI answers" : activeTab} found yet
@@ -329,7 +300,7 @@ export function FarmerHistoryView() {
                 : activeTab === "ai"
                   ? "Upload crop or animal photos from your dashboard to see saved AI answers here."
                   : activeTab === "consultations"
-                    ? "Book a verified technician after an AI diagnosis to track consultations here."
+                    ? "Book a verified technician to track consultations here."
                     : "Advance (20%) and final (80%) payment records will appear here."}
             </p>
           </div>
@@ -339,7 +310,7 @@ export function FarmerHistoryView() {
               <thead>
                 <tr className="border-b border-border bg-surface-tint/60 text-xs font-semibold uppercase tracking-wide text-muted">
                   <th className="px-5 py-3.5">Date</th>
-                  <th className="px-5 py-3.5">Crop</th>
+                  <th className="px-5 py-3.5">Crop / Expert</th>
                   <th className="px-5 py-3.5">Problem</th>
                   <th className="px-5 py-3.5">Status</th>
                   <th className="px-5 py-3.5 text-right">Action</th>

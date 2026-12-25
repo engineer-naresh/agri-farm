@@ -63,7 +63,7 @@ AdminAuditLog.init(
   },
   {
     sequelize,
-    tableName: "admin_audit_logs",
+    tableName: "admin_action_logs",
     underscored: true,
     timestamps: true,
     updatedAt: false,

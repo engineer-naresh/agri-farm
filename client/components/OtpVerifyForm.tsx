@@ -64,6 +64,12 @@ export function OtpVerifyForm() {
   const [isVerifying, setIsVerifying] = useState(false);
 
   useEffect(() => {
+    return () => {
+      setIsVerifying(false);
+    };
+  }, []);
+
+  useEffect(() => {
     if (secondsLeft <= 0 || isVerifying) return;
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
@@ -196,6 +202,7 @@ export function OtpVerifyForm() {
     setIsVerifying(true);
     try {
       await verifyOtpRequest({ email: pendingSignup.email, code });
+      setIsVerifying(false);
       router.push("/onboarding");
     } catch (err) {
       setIsVerifying(false);

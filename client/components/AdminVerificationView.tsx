@@ -5,6 +5,8 @@ import {
   AdminTechApiItem,
   ApiError,
   fetchAdminTechnicians,
+  fetchProtectedDocumentBlob,
+  getAdminTechnicianDocumentUrl,
   updateAdminTechnicianStatus,
 } from "@/lib/api";
 
@@ -45,6 +47,59 @@ export function AdminVerificationView() {
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [previewDoc, setPreviewDoc] = useState<{
+    name: string;
+    mimeType: string;
+    blobUrl: string;
+    directUrl: string;
+  } | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!previewDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePreview();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewDoc]);
+
+  function closePreview() {
+    setPreviewDoc((prev) => {
+      if (prev) URL.revokeObjectURL(prev.blobUrl);
+      return null;
+    });
+  }
+
+  async function handleViewDocument(
+    techId: string,
+    doc: AdminTechApiItem["documents"][number]
+  ) {
+    setPreviewError(null);
+    setPreviewLoadingId(doc.id);
+    const directUrl = getAdminTechnicianDocumentUrl(techId, doc.id);
+    try {
+      const { blobUrl, contentType } = await fetchProtectedDocumentBlob(directUrl);
+      setPreviewDoc((prev) => {
+        if (prev) URL.revokeObjectURL(prev.blobUrl);
+        return {
+          name: doc.name,
+          mimeType: contentType || doc.mimeType,
+          blobUrl,
+          directUrl,
+        };
+      });
+    } catch (err: unknown) {
+      setPreviewError(
+        err instanceof ApiError
+          ? err.message
+          : "Could not load document preview."
+      );
+    } finally {
+      setPreviewLoadingId(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -272,23 +327,67 @@ export function AdminVerificationView() {
                   <p className="text-xs text-muted">No documents uploaded yet.</p>
                 ) : (
                   <ul className="space-y-2">
-                    {selectedTech.documents.map((doc) => (
-                      <li
-                        key={doc.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-background/70 px-4 py-3 text-xs"
-                      >
-                        <div>
-                          <p className="font-semibold text-foreground">{doc.name}</p>
-                          <p className="text-muted">
-                            {doc.docType} · {formatBytes(doc.sizeBytes)}
-                          </p>
-                        </div>
-                        <span className="rounded-full border border-primary/25 bg-surface-tint px-3 py-1 font-semibold text-primary">
-                          Private ({doc.bucket})
-                        </span>
-                      </li>
-                    ))}
+                    {selectedTech.documents.map((doc) => {
+                      const isPdf = doc.mimeType === "application/pdf";
+                      const directUrl = getAdminTechnicianDocumentUrl(
+                        selectedTech.id,
+                        doc.id
+                      );
+                      return (
+                        <li
+                          key={doc.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-background/70 px-4 py-3 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-semibold text-foreground">
+                              {doc.name}
+                            </p>
+                            <p className="mt-0.5 text-muted">
+                              {doc.docType} · {isPdf ? "PDF" : "Image"} ·{" "}
+                              {formatBytes(doc.sizeBytes)}
+                            </p>
+                          </div>
+
+                          {doc.hasFile ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleViewDocument(selectedTech.id, doc)
+                                }
+                                disabled={previewLoadingId === doc.id}
+                                className="btn-agri btn-agri-primary px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-65"
+                              >
+                                {previewLoadingId === doc.id
+                                  ? "Loading..."
+                                  : "View Document"}
+                              </button>
+                              <a
+                                href={directUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint px-3 py-1.5 text-xs font-semibold text-primary hover:border-primary/50"
+                              >
+                                Open Tab
+                              </a>
+                            </div>
+                          ) : (
+                            <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 font-semibold text-amber-800">
+                              Preview unavailable — ask technician to re-upload
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
+                )}
+                {previewError && (
+                  <p
+                    role="alert"
+                    className="mt-2 animate-pop-in rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-700"
+                  >
+                    {previewError}
+                  </p>
                 )}
               </div>
 
@@ -354,6 +453,73 @@ export function AdminVerificationView() {
               </div>
             </section>
           )}
+        </div>
+      )}
+
+      {previewDoc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Verification document preview: ${previewDoc.name}`}
+          onClick={closePreview}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/65 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-border bg-surface-solid shadow-2xl"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-bold text-foreground sm:text-base">
+                  {previewDoc.name}
+                </h2>
+                <p className="text-xs text-muted">
+                  Private Admin Preview · {previewDoc.mimeType}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={previewDoc.blobUrl}
+                  download={previewDoc.name}
+                  className="btn-agri btn-agri-outline border border-border bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-surface-tint hover:text-primary"
+                >
+                  Download
+                </a>
+                <a
+                  href={previewDoc.directUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint px-3.5 py-1.5 text-xs font-semibold text-primary hover:border-primary/50"
+                >
+                  Open in New Tab
+                </a>
+                <button
+                  type="button"
+                  onClick={closePreview}
+                  className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="flex min-h-[340px] flex-1 items-center justify-center overflow-auto bg-background/70 p-4">
+              {previewDoc.mimeType.includes("pdf") ? (
+                <iframe
+                  src={previewDoc.blobUrl}
+                  title={previewDoc.name}
+                  className="h-[72vh] w-full rounded-2xl border border-border bg-white"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewDoc.blobUrl}
+                  alt={previewDoc.name}
+                  className="max-h-[72vh] max-w-full rounded-2xl border border-border bg-white object-contain shadow-sm"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

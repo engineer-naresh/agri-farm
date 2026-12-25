@@ -86,7 +86,7 @@ export function AdminShell({
   async function handleLogout() {
     await logoutRequest();
     clearAuthSession();
-    router.push("/login");
+    window.location.assign("/login");
   }
 
   const navItems: Array<{

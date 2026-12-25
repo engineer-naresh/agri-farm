@@ -1,20 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ReactNode, useState, useSyncExternalStore } from "react";
+import { ReactNode, useEffect, useState } from "react";
+import {
+  NOTIFICATIONS_SYNC_EVENT,
+  TECH_PROFILE_UPDATED_EVENT,
+  fetchMyNotifications,
+  fetchTechnicianProfile,
+  logoutRequest,
+} from "@/lib/api";
 import { clearAuthSession } from "@/lib/auth";
-import {
-  TECHNICIAN_PROFILE_KEY,
-  TechnicianProfileData,
-} from "@/lib/technician";
-import {
-  TECH_NOTIFICATIONS_READ_KEY,
-  TECH_NOTIFICATION_IDS,
-  countUnreadNotifications,
-  getReadNotificationsSnapshot,
-  subscribeNotifications,
-} from "@/lib/notifications";
+import type { TechnicianVerificationStatus } from "@/lib/technician";
 
 export type TechnicianNavKey =
   | "verification"
@@ -24,74 +20,54 @@ export type TechnicianNavKey =
   | "notifications"
   | "profile";
 
-function subscribeStorage(callback: () => void) {
-  window.addEventListener("storage", callback);
-  return () => window.removeEventListener("storage", callback);
-}
-
-function getProfileSnapshot(): string | null {
-  try {
-    return window.localStorage.getItem(TECHNICIAN_PROFILE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function getServerSnapshot(): string | null {
-  return null;
-}
-
-function getTechNotificationsSnapshot(): string {
-  return getReadNotificationsSnapshot(TECH_NOTIFICATIONS_READ_KEY);
-}
-
-function getServerNotificationsSnapshot(): string {
-  return "[]";
-}
-
 export function TechnicianShell({
   activeKey,
   verificationStatusOverride,
   children,
 }: {
   activeKey?: TechnicianNavKey;
-  verificationStatusOverride?: TechnicianProfileData["verificationStatus"];
+  verificationStatusOverride?: TechnicianVerificationStatus;
   children: ReactNode;
 }) {
-  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [storedStatus, setStoredStatus] =
+    useState<TechnicianVerificationStatus>("NOT_SUBMITTED");
+  const [unreadCount, setUnreadCount] = useState(0);
 
-  const rawProfile = useSyncExternalStore(
-    subscribeStorage,
-    getProfileSnapshot,
-    getServerSnapshot
-  );
-  const rawReadIds = useSyncExternalStore(
-    subscribeNotifications,
-    getTechNotificationsSnapshot,
-    getServerNotificationsSnapshot
-  );
-  const unreadCount = countUnreadNotifications(
-    rawReadIds,
-    TECH_NOTIFICATION_IDS
-  );
-
-  let storedStatus: TechnicianProfileData["verificationStatus"] = "NOT_SUBMITTED";
-  if (rawProfile) {
-    try {
-      const parsed = JSON.parse(rawProfile) as Partial<TechnicianProfileData>;
-      if (parsed.verificationStatus) storedStatus = parsed.verificationStatus;
-    } catch {
-      storedStatus = "NOT_SUBMITTED";
-    }
-  }
+  useEffect(() => {
+    let active = true;
+    const loadProfile = () => {
+      fetchTechnicianProfile()
+        .then((res) => {
+          if (active) setStoredStatus(res.profile.verificationStatus);
+        })
+        .catch(() => {});
+    };
+    const loadNotifs = () => {
+      fetchMyNotifications()
+        .then((res) => {
+          if (active) setUnreadCount(res.unreadCount);
+        })
+        .catch(() => {});
+    };
+    loadProfile();
+    loadNotifs();
+    window.addEventListener(TECH_PROFILE_UPDATED_EVENT, loadProfile);
+    window.addEventListener(NOTIFICATIONS_SYNC_EVENT, loadNotifs);
+    return () => {
+      active = false;
+      window.removeEventListener(TECH_PROFILE_UPDATED_EVENT, loadProfile);
+      window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, loadNotifs);
+    };
+  }, []);
 
   const effectiveStatus = verificationStatusOverride ?? storedStatus;
   const isApproved = effectiveStatus === "APPROVED";
 
-  function handleLogout() {
+  async function handleLogout() {
+    await logoutRequest();
     clearAuthSession();
-    router.push("/login");
+    window.location.assign("/login");
   }
 
   const items: Array<{

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, useState, useSyncExternalStore } from "react";
+import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import {
   PENDING_DIAGNOSIS_KEY,
   PendingDiagnosisDraft,
@@ -52,6 +52,12 @@ export function SignupForm() {
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      setIsSubmitting(false);
+    };
+  }, []);
   const rawDraft = useSyncExternalStore(
     subscribePendingDraft,
     getPendingDraftSnapshot,
@@ -100,6 +106,7 @@ export function SignupForm() {
         sentAt: new Date().toISOString(),
       });
 
+      setIsSubmitting(false);
       router.push("/verify-otp");
     } catch (err) {
       setIsSubmitting(false);

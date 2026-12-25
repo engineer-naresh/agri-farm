@@ -10,7 +10,6 @@
     "db:migrate": "sequelize-cli db:migrate",
     "db:migrate:undo": "sequelize-cli db:migrate:undo",
     "seed:admin": "tsx src/scripts/seedAdmin.ts",
-    "seed:crops": "tsx src/scripts/seedCrops.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "license": "ISC",

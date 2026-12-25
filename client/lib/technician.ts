@@ -13,6 +13,8 @@ export interface TechnicianDocumentItem {
   mimeType: string;
   sizeBytes: number;
   uploadedAt: string;
+  hasFile?: boolean;
+  dataUrl?: string;
 }
 
 /**
