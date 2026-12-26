@@ -2,6 +2,12 @@ import type { Response } from "express";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../../config/index.js";
 import type { AuthenticatedRequest } from "../../../shared/auth.middleware.js";
+import {
+  VALID_PAYMENT_PROVIDERS,
+  parseValidatedImageDataUrl,
+  sanitizeImageFilename,
+  streamPrivateImage,
+} from "../../../shared/image-validation.js";
 
 const DAY_NAMES = [
   "Sunday",
@@ -89,6 +95,12 @@ export async function getTechnicianProfile(
       rejection_reason: string | null;
       reviewed_at: Date | null;
       submitted_at: Date | null;
+      payout_method: string | null;
+      payout_account_name: string | null;
+      payout_account_number: string | null;
+      payout_bank_name: string | null;
+      payout_qr_mime_type: string | null;
+      has_payout_qr: boolean;
     }>(
       `
       SELECT
@@ -104,7 +116,13 @@ export async function getTechnicianProfile(
         tp.availability_status::text AS availability_status,
         tp.rejection_reason,
         tp.reviewed_at,
-        tp.created_at AS submitted_at
+        tp.created_at AS submitted_at,
+        tp.payout_method::text AS payout_method,
+        tp.payout_account_name,
+        tp.payout_account_number,
+        tp.payout_bank_name,
+        tp.payout_qr_mime_type,
+        (tp.payout_qr_file_data IS NOT NULL) AS has_payout_qr
       FROM users u
       LEFT JOIN technician_profiles tp ON tp.user_id = u.id
       WHERE u.id = :userId
@@ -154,6 +172,12 @@ export async function getTechnicianProfile(
         reviewNote: row.rejection_reason,
         reviewedAt: row.reviewed_at,
         submittedAt: row.submitted_at,
+        payoutMethod: row.payout_method ?? "",
+        payoutAccountName: row.payout_account_name ?? "",
+        payoutAccountNumber: row.payout_account_number ?? "",
+        payoutBankName: row.payout_bank_name ?? "",
+        payoutQrMimeType: row.payout_qr_mime_type,
+        hasPayoutQr: Boolean(row.has_payout_qr),
       },
       documents: docs.map((d) => ({
         id: d.id,
@@ -190,6 +214,12 @@ export async function updateTechnicianProfile(
         province?: unknown;
         district?: unknown;
         availabilityStatus?: unknown;
+        payoutMethod?: unknown;
+        payoutAccountName?: unknown;
+        payoutAccountNumber?: unknown;
+        payoutBankName?: unknown;
+        payoutQr?: unknown;
+        removePayoutQr?: unknown;
       }
     | undefined;
 
@@ -202,6 +232,21 @@ export async function updateTechnicianProfile(
   const district = typeof body?.district === "string" ? body.district.trim() : "";
   const availabilityStatus =
     body?.availabilityStatus === "UNAVAILABLE" ? "UNAVAILABLE" : "AVAILABLE";
+  const payoutMethod =
+    typeof body?.payoutMethod === "string"
+      ? body.payoutMethod.trim().toUpperCase()
+      : "";
+  const payoutAccountName =
+    typeof body?.payoutAccountName === "string"
+      ? body.payoutAccountName.trim()
+      : "";
+  const payoutAccountNumber =
+    typeof body?.payoutAccountNumber === "string"
+      ? body.payoutAccountNumber.trim()
+      : "";
+  const payoutBankName =
+    typeof body?.payoutBankName === "string" ? body.payoutBankName.trim() : "";
+  const removePayoutQr = body?.removePayoutQr === true;
 
   if (!fullName) {
     res.status(400).json({ message: "Full name is required." });
@@ -219,6 +264,48 @@ export async function updateTechnicianProfile(
     res.status(400).json({ message: "Consultation fee must be greater than 0." });
     return;
   }
+  if (
+    !VALID_PAYMENT_PROVIDERS.has(payoutMethod) ||
+    !payoutAccountName ||
+    !payoutAccountNumber
+  ) {
+    res.status(400).json({
+      message:
+        "Payout method (ESEWA, KHALTI, QR, or BANK_TRANSFER), account name, and account number/ID are required.",
+    });
+    return;
+  }
+  if (payoutMethod === "BANK_TRANSFER" && !payoutBankName) {
+    res.status(400).json({
+      message: "Bank name is required when payout method is BANK_TRANSFER.",
+    });
+    return;
+  }
+
+  let payoutQrParsed: {
+    name: string;
+    mimeType: "image/jpeg" | "image/png";
+    buffer: Buffer;
+  } | null = null;
+  if (body?.payoutQr !== undefined && body.payoutQr !== null) {
+    const imgObj = body.payoutQr as { name?: unknown; dataUrl?: unknown };
+    const dataUrl = typeof imgObj.dataUrl === "string" ? imgObj.dataUrl : "";
+    const parsed = parseValidatedImageDataUrl(dataUrl);
+    if (!parsed) {
+      res.status(400).json({
+        message: "Payout QR image must be a valid PNG or JPEG up to 10 MB.",
+      });
+      return;
+    }
+    payoutQrParsed = {
+      name: sanitizeImageFilename(
+        typeof imgObj.name === "string" ? imgObj.name : "payout-qr.png",
+        "payout-qr.png"
+      ),
+      mimeType: parsed.mimeType,
+      buffer: parsed.buffer,
+    };
+  }
 
   const transaction = await sequelize.transaction();
   try {
@@ -227,40 +314,114 @@ export async function updateTechnicianProfile(
       { replacements: { fullName, userId }, transaction }
     );
 
-    await sequelize.query(
-      `
-      INSERT INTO technician_profiles (
-        user_id, specialization, experience_years, consultation_fee,
-        province, district, availability_status, verification_status,
-        created_at, updated_at
-      )
-      VALUES (
-        :userId, :specialization, :experienceYears, :consultationFee,
-        :province, :district, :availabilityStatus, 'PENDING',
-        NOW(), NOW()
-      )
-      ON CONFLICT (user_id) DO UPDATE
-      SET specialization = EXCLUDED.specialization,
-          experience_years = EXCLUDED.experience_years,
-          consultation_fee = EXCLUDED.consultation_fee,
-          province = EXCLUDED.province,
-          district = EXCLUDED.district,
-          availability_status = EXCLUDED.availability_status,
-          updated_at = NOW()
-      `,
-      {
-        replacements: {
-          userId,
-          specialization,
-          experienceYears,
-          consultationFee: Math.round(consultationFee),
-          province: province || null,
-          district: district || null,
-          availabilityStatus,
-        },
-        transaction,
-      }
-    );
+    if (payoutQrParsed) {
+      await sequelize.query(
+        `
+        INSERT INTO technician_profiles (
+          user_id, specialization, experience_years, consultation_fee,
+          province, district, availability_status, verification_status,
+          payout_method, payout_account_name, payout_account_number, payout_bank_name,
+          payout_qr_storage_bucket, payout_qr_storage_key, payout_qr_mime_type, payout_qr_size_bytes, payout_qr_file_data,
+          created_at, updated_at
+        )
+        VALUES (
+          :userId, :specialization, :experienceYears, :consultationFee,
+          :province, :district, :availabilityStatus, 'PENDING',
+          :payoutMethod, :payoutAccountName, :payoutAccountNumber, :payoutBankName,
+          'technician-payout-qr', :qrKey, :qrMime, :qrSize, :qrData,
+          NOW(), NOW()
+        )
+        ON CONFLICT (user_id) DO UPDATE
+        SET specialization = EXCLUDED.specialization,
+            experience_years = EXCLUDED.experience_years,
+            consultation_fee = EXCLUDED.consultation_fee,
+            province = EXCLUDED.province,
+            district = EXCLUDED.district,
+            availability_status = EXCLUDED.availability_status,
+            payout_method = EXCLUDED.payout_method,
+            payout_account_name = EXCLUDED.payout_account_name,
+            payout_account_number = EXCLUDED.payout_account_number,
+            payout_bank_name = EXCLUDED.payout_bank_name,
+            payout_qr_storage_bucket = EXCLUDED.payout_qr_storage_bucket,
+            payout_qr_storage_key = EXCLUDED.payout_qr_storage_key,
+            payout_qr_mime_type = EXCLUDED.payout_qr_mime_type,
+            payout_qr_size_bytes = EXCLUDED.payout_qr_size_bytes,
+            payout_qr_file_data = EXCLUDED.payout_qr_file_data,
+            updated_at = NOW()
+        `,
+        {
+          replacements: {
+            userId,
+            specialization,
+            experienceYears,
+            consultationFee: Math.round(consultationFee),
+            province: province || null,
+            district: district || null,
+            availabilityStatus,
+            payoutMethod,
+            payoutAccountName,
+            payoutAccountNumber,
+            payoutBankName: payoutBankName || null,
+            qrKey: `${userId}/${payoutQrParsed.name}`,
+            qrMime: payoutQrParsed.mimeType,
+            qrSize: payoutQrParsed.buffer.length,
+            qrData: payoutQrParsed.buffer,
+          },
+          transaction,
+        }
+      );
+    } else {
+      await sequelize.query(
+        `
+        INSERT INTO technician_profiles (
+          user_id, specialization, experience_years, consultation_fee,
+          province, district, availability_status, verification_status,
+          payout_method, payout_account_name, payout_account_number, payout_bank_name,
+          created_at, updated_at
+        )
+        VALUES (
+          :userId, :specialization, :experienceYears, :consultationFee,
+          :province, :district, :availabilityStatus, 'PENDING',
+          :payoutMethod, :payoutAccountName, :payoutAccountNumber, :payoutBankName,
+          NOW(), NOW()
+        )
+        ON CONFLICT (user_id) DO UPDATE
+        SET specialization = EXCLUDED.specialization,
+            experience_years = EXCLUDED.experience_years,
+            consultation_fee = EXCLUDED.consultation_fee,
+            province = EXCLUDED.province,
+            district = EXCLUDED.district,
+            availability_status = EXCLUDED.availability_status,
+            payout_method = EXCLUDED.payout_method,
+            payout_account_name = EXCLUDED.payout_account_name,
+            payout_account_number = EXCLUDED.payout_account_number,
+            payout_bank_name = EXCLUDED.payout_bank_name,
+            payout_qr_storage_bucket = CASE WHEN :removePayoutQr THEN NULL ELSE technician_profiles.payout_qr_storage_bucket END,
+            payout_qr_storage_key = CASE WHEN :removePayoutQr THEN NULL ELSE technician_profiles.payout_qr_storage_key END,
+            payout_qr_mime_type = CASE WHEN :removePayoutQr THEN NULL ELSE technician_profiles.payout_qr_mime_type END,
+            payout_qr_size_bytes = CASE WHEN :removePayoutQr THEN NULL ELSE technician_profiles.payout_qr_size_bytes END,
+            payout_qr_file_data = CASE WHEN :removePayoutQr THEN NULL ELSE technician_profiles.payout_qr_file_data END,
+            updated_at = NOW()
+        `,
+        {
+          replacements: {
+            userId,
+            specialization,
+            experienceYears,
+            consultationFee: Math.round(consultationFee),
+            province: province || null,
+            district: district || null,
+            availabilityStatus,
+            payoutMethod,
+            payoutAccountName,
+            payoutAccountNumber,
+            payoutBankName: payoutBankName || null,
+            removePayoutQr,
+          },
+          transaction,
+        }
+      );
+    }
 
     await transaction.commit();
     res.status(200).json({ message: "Technician profile saved." });
@@ -290,6 +451,11 @@ export async function submitTechnicianVerification(
         province?: unknown;
         district?: unknown;
         documents?: unknown;
+        payoutMethod?: unknown;
+        payoutAccountName?: unknown;
+        payoutAccountNumber?: unknown;
+        payoutBankName?: unknown;
+        payoutQr?: unknown;
       }
     | undefined;
 
@@ -300,6 +466,20 @@ export async function submitTechnicianVerification(
   const consultationFee = Number(body?.consultationFee ?? 0);
   const province = typeof body?.province === "string" ? body.province.trim() : "";
   const district = typeof body?.district === "string" ? body.district.trim() : "";
+  const payoutMethod =
+    typeof body?.payoutMethod === "string"
+      ? body.payoutMethod.trim().toUpperCase()
+      : "";
+  const payoutAccountName =
+    typeof body?.payoutAccountName === "string"
+      ? body.payoutAccountName.trim()
+      : "";
+  const payoutAccountNumber =
+    typeof body?.payoutAccountNumber === "string"
+      ? body.payoutAccountNumber.trim()
+      : "";
+  const payoutBankName =
+    typeof body?.payoutBankName === "string" ? body.payoutBankName.trim() : "";
   const rawDocs = Array.isArray(body?.documents)
     ? body.documents.filter(
         (d): d is Record<string, unknown> => typeof d === "object" && d !== null
@@ -318,9 +498,51 @@ export async function submitTechnicianVerification(
     res.status(400).json({ message: "Consultation fee must be greater than 0." });
     return;
   }
+  if (
+    !VALID_PAYMENT_PROVIDERS.has(payoutMethod) ||
+    !payoutAccountName ||
+    !payoutAccountNumber
+  ) {
+    res.status(400).json({
+      message:
+        "Receiving payout account details (method, account holder name, and account number/ID) are required for KYC verification.",
+    });
+    return;
+  }
+  if (payoutMethod === "BANK_TRANSFER" && !payoutBankName) {
+    res.status(400).json({
+      message: "Bank name is required when payout method is BANK_TRANSFER.",
+    });
+    return;
+  }
   if (rawDocs.length === 0) {
     res.status(400).json({ message: "Please attach at least one KYC verification document." });
     return;
+  }
+
+  let payoutQrParsed: {
+    name: string;
+    mimeType: "image/jpeg" | "image/png";
+    buffer: Buffer;
+  } | null = null;
+  if (body?.payoutQr !== undefined && body.payoutQr !== null) {
+    const imgObj = body.payoutQr as { name?: unknown; dataUrl?: unknown };
+    const dataUrl = typeof imgObj.dataUrl === "string" ? imgObj.dataUrl : "";
+    const parsed = parseValidatedImageDataUrl(dataUrl);
+    if (!parsed) {
+      res.status(400).json({
+        message: "Payout QR image must be a valid PNG or JPEG up to 10 MB.",
+      });
+      return;
+    }
+    payoutQrParsed = {
+      name: sanitizeImageFilename(
+        typeof imgObj.name === "string" ? imgObj.name : "payout-qr.png",
+        "payout-qr.png"
+      ),
+      mimeType: parsed.mimeType,
+      buffer: parsed.buffer,
+    };
   }
 
   const keepDocIds: string[] = [];
@@ -373,40 +595,108 @@ export async function submitTechnicianVerification(
       { replacements: { fullName, userId }, transaction }
     );
 
-    await sequelize.query(
-      `
-      INSERT INTO technician_profiles (
-        user_id, specialization, experience_years, consultation_fee,
-        province, district, verification_status, availability_status,
-        rejection_reason, created_at, updated_at
-      )
-      VALUES (
-        :userId, :specialization, :experienceYears, :consultationFee,
-        :province, :district, 'PENDING', 'AVAILABLE',
-        NULL, NOW(), NOW()
-      )
-      ON CONFLICT (user_id) DO UPDATE
-      SET specialization = EXCLUDED.specialization,
-          experience_years = EXCLUDED.experience_years,
-          consultation_fee = EXCLUDED.consultation_fee,
-          province = EXCLUDED.province,
-          district = EXCLUDED.district,
-          verification_status = 'PENDING',
-          rejection_reason = NULL,
-          updated_at = NOW()
-      `,
-      {
-        replacements: {
-          userId,
-          specialization,
-          experienceYears,
-          consultationFee: Math.round(consultationFee),
-          province,
-          district,
-        },
-        transaction,
-      }
-    );
+    if (payoutQrParsed) {
+      await sequelize.query(
+        `
+        INSERT INTO technician_profiles (
+          user_id, specialization, experience_years, consultation_fee,
+          province, district, verification_status, availability_status,
+          payout_method, payout_account_name, payout_account_number, payout_bank_name,
+          payout_qr_storage_bucket, payout_qr_storage_key, payout_qr_mime_type, payout_qr_size_bytes, payout_qr_file_data,
+          rejection_reason, created_at, updated_at
+        )
+        VALUES (
+          :userId, :specialization, :experienceYears, :consultationFee,
+          :province, :district, 'PENDING', 'AVAILABLE',
+          :payoutMethod, :payoutAccountName, :payoutAccountNumber, :payoutBankName,
+          'technician-payout-qr', :qrKey, :qrMime, :qrSize, :qrData,
+          NULL, NOW(), NOW()
+        )
+        ON CONFLICT (user_id) DO UPDATE
+        SET specialization = EXCLUDED.specialization,
+            experience_years = EXCLUDED.experience_years,
+            consultation_fee = EXCLUDED.consultation_fee,
+            province = EXCLUDED.province,
+            district = EXCLUDED.district,
+            verification_status = 'PENDING',
+            payout_method = EXCLUDED.payout_method,
+            payout_account_name = EXCLUDED.payout_account_name,
+            payout_account_number = EXCLUDED.payout_account_number,
+            payout_bank_name = EXCLUDED.payout_bank_name,
+            payout_qr_storage_bucket = EXCLUDED.payout_qr_storage_bucket,
+            payout_qr_storage_key = EXCLUDED.payout_qr_storage_key,
+            payout_qr_mime_type = EXCLUDED.payout_qr_mime_type,
+            payout_qr_size_bytes = EXCLUDED.payout_qr_size_bytes,
+            payout_qr_file_data = EXCLUDED.payout_qr_file_data,
+            rejection_reason = NULL,
+            updated_at = NOW()
+        `,
+        {
+          replacements: {
+            userId,
+            specialization,
+            experienceYears,
+            consultationFee: Math.round(consultationFee),
+            province,
+            district,
+            payoutMethod,
+            payoutAccountName,
+            payoutAccountNumber,
+            payoutBankName: payoutBankName || null,
+            qrKey: `${userId}/${payoutQrParsed.name}`,
+            qrMime: payoutQrParsed.mimeType,
+            qrSize: payoutQrParsed.buffer.length,
+            qrData: payoutQrParsed.buffer,
+          },
+          transaction,
+        }
+      );
+    } else {
+      await sequelize.query(
+        `
+        INSERT INTO technician_profiles (
+          user_id, specialization, experience_years, consultation_fee,
+          province, district, verification_status, availability_status,
+          payout_method, payout_account_name, payout_account_number, payout_bank_name,
+          rejection_reason, created_at, updated_at
+        )
+        VALUES (
+          :userId, :specialization, :experienceYears, :consultationFee,
+          :province, :district, 'PENDING', 'AVAILABLE',
+          :payoutMethod, :payoutAccountName, :payoutAccountNumber, :payoutBankName,
+          NULL, NOW(), NOW()
+        )
+        ON CONFLICT (user_id) DO UPDATE
+        SET specialization = EXCLUDED.specialization,
+            experience_years = EXCLUDED.experience_years,
+            consultation_fee = EXCLUDED.consultation_fee,
+            province = EXCLUDED.province,
+            district = EXCLUDED.district,
+            verification_status = 'PENDING',
+            payout_method = EXCLUDED.payout_method,
+            payout_account_name = EXCLUDED.payout_account_name,
+            payout_account_number = EXCLUDED.payout_account_number,
+            payout_bank_name = EXCLUDED.payout_bank_name,
+            rejection_reason = NULL,
+            updated_at = NOW()
+        `,
+        {
+          replacements: {
+            userId,
+            specialization,
+            experienceYears,
+            consultationFee: Math.round(consultationFee),
+            province,
+            district,
+            payoutMethod,
+            payoutAccountName,
+            payoutAccountNumber,
+            payoutBankName: payoutBankName || null,
+          },
+          transaction,
+        }
+      );
+    }
 
     if (keepDocIds.length > 0) {
       await sequelize.query(
@@ -544,6 +834,49 @@ export async function getTechnicianDocumentFile(
   } catch (error) {
     console.error("Get technician document file error:", error);
     res.status(500).json({ message: "Failed to load document." });
+  }
+}
+
+export async function getTechnicianPayoutQrFile(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const userId = req.auth?.sub;
+  if (!userId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  try {
+    const [row] = await sequelize.query<{
+      payout_qr_storage_key: string | null;
+      payout_qr_mime_type: string | null;
+      payout_qr_file_data: Buffer | null;
+    }>(
+      `
+      SELECT payout_qr_storage_key, payout_qr_mime_type, payout_qr_file_data
+      FROM technician_profiles
+      WHERE user_id = :userId
+      LIMIT 1
+      `,
+      { replacements: { userId }, type: QueryTypes.SELECT }
+    );
+
+    if (!row?.payout_qr_file_data) {
+      res.status(404).json({ message: "No payout QR image uploaded." });
+      return;
+    }
+
+    streamPrivateImage(
+      res,
+      row.payout_qr_file_data,
+      row.payout_qr_mime_type,
+      row.payout_qr_storage_key,
+      "payout-qr.png"
+    );
+  } catch (error) {
+    console.error("Get technician payout QR error:", error);
+    res.status(500).json({ message: "Failed to load payout QR image." });
   }
 }
 

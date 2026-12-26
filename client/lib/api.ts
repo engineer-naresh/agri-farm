@@ -101,6 +101,17 @@ export async function fetchMeRequest(): Promise<ApiUser> {
   return data.user;
 }
 
+export async function changePasswordRequest(payload: {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<{ message: string }> {
+  return apiFetch<{ message: string }>("/api/v1/auth/password", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function logoutRequest(): Promise<void> {
   await apiFetch<{ message: string }>("/api/v1/auth/logout", {
     method: "POST",
@@ -118,7 +129,13 @@ export interface AdminAnalyticsResponse {
     bookings: number;
     pendingVerification: number;
     pendingQr: number;
+    pendingPaymentReviews: number;
+    pendingPayoutTransfers: number;
+    disputedPayouts: number;
     amountCollected: number;
+    grossCollected: number;
+    adminCommissionRetained: number;
+    technicianPayoutsConfirmed: number;
   };
   bookingsByStatus: Array<{ status: string; count: number }>;
   paymentsByStatus: Array<{ status: string; count: number }>;
@@ -177,17 +194,93 @@ export interface AdminBookingApiItem {
   disputeNote: string | null;
 }
 
+export type PaymentProviderType = "ESEWA" | "KHALTI" | "QR" | "BANK_TRANSFER";
+
+export interface PlatformPaymentSettingsApiItem {
+  receivingMethod: PaymentProviderType;
+  accountName: string;
+  accountNumber: string;
+  bankName: string;
+  hasQrImage: boolean;
+  qrMimeType: string | null;
+  qrSizeBytes: number | null;
+  finalCommissionPercent: number;
+  updatedAt: string;
+}
+
 export interface AdminPaymentApiItem {
   id: string;
   bookingId: string;
   farmerName: string;
+  technicianId: string;
+  technicianName: string;
   paymentType: "ADVANCE" | "FINAL";
-  provider: "ESEWA" | "KHALTI" | "QR";
+  provider: PaymentProviderType;
   amount: number;
+  commissionPercent: number;
+  adminCommissionAmount: number;
+  technicianPayoutAmount: number;
   referenceId: string;
-  status: "PENDING" | "SUCCESS" | "FAILED";
+  transactionId: string | null;
+  status: string;
   failureReason: string | null;
+  hasScreenshot: boolean;
+  reviewedAt: string | null;
   createdAt: string;
+  technicianPayoutAccount: {
+    method: PaymentProviderType | null;
+    accountName: string | null;
+    accountNumber: string | null;
+    bankName: string | null;
+    hasQr: boolean;
+  };
+  latestPayout: {
+    id: string;
+    status: "SENT_AWAITING_TECH_CONFIRM" | "TECH_CONFIRMED" | "TECH_DISPUTED";
+    payoutMethod: PaymentProviderType;
+    referenceId: string | null;
+    hasScreenshot: boolean;
+    sentAt: string;
+    techVerifiedAt: string | null;
+    disputeReason: string | null;
+  } | null;
+}
+
+export interface TechnicianPayoutApiItem {
+  id: string;
+  paymentId: string;
+  bookingId: string;
+  farmerName: string;
+  paymentType: "ADVANCE" | "FINAL";
+  grossAmount: number;
+  commissionPercent: number;
+  adminCommissionAmount: number;
+  amount: number;
+  payoutMethod: PaymentProviderType;
+  referenceId: string | null;
+  recipientAccountName: string | null;
+  recipientAccountNumber: string | null;
+  recipientBankName: string | null;
+  status: "SENT_AWAITING_TECH_CONFIRM" | "TECH_CONFIRMED" | "TECH_DISPUTED";
+  hasScreenshot: boolean;
+  paymentHasScreenshot: boolean;
+  sentAt: string;
+  techVerifiedAt: string | null;
+  disputeReason: string | null;
+}
+
+export interface IncomingConfirmedPaymentApiItem {
+  paymentId: string;
+  bookingId: string;
+  farmerName: string;
+  paymentType: "ADVANCE" | "FINAL";
+  grossAmount: number;
+  commissionPercent: number;
+  adminCommissionAmount: number;
+  technicianPayoutAmount: number;
+  provider: PaymentProviderType;
+  hasScreenshot: boolean;
+  reviewedAt: string | null;
 }
 
 export const ADMIN_DATA_UPDATED_EVENT = "agrifarm:admin-api-updated";
@@ -325,9 +418,117 @@ export function fetchAdminPayments(params: {
   return apiFetch(`/api/v1/admin/payments?${q.toString()}`);
 }
 
-export async function verifyAdminQrPayment(id: string): Promise<void> {
-  await apiFetch(`/api/v1/admin/payments/${encodeURIComponent(id)}/verify-qr`, {
+export async function confirmAdminPaymentApi(id: string): Promise<void> {
+  await apiFetch(`/api/v1/admin/payments/${encodeURIComponent(id)}/confirm`, {
     method: "PATCH",
+  });
+  notifyAdminDataUpdated();
+}
+
+export async function rejectAdminPaymentApi(
+  id: string,
+  reason: string
+): Promise<void> {
+  await apiFetch(`/api/v1/admin/payments/${encodeURIComponent(id)}/reject`, {
+    method: "PATCH",
+    body: JSON.stringify({ reason }),
+  });
+  notifyAdminDataUpdated();
+}
+
+export async function sendAdminPayoutApi(
+  paymentId: string,
+  payload: {
+    payoutMethod: PaymentProviderType;
+    referenceId?: string;
+    recipientAccountName?: string;
+    recipientAccountNumber?: string;
+    recipientBankName?: string;
+    screenshot: { name: string; dataUrl: string };
+  }
+): Promise<{ id: string; status: string }> {
+  const res = await apiFetch<{ id: string; status: string }>(
+    `/api/v1/admin/payments/${encodeURIComponent(paymentId)}/payout`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+  notifyAdminDataUpdated();
+  return res;
+}
+
+export function fetchPlatformPaymentSettings(): Promise<{
+  settings: PlatformPaymentSettingsApiItem;
+}> {
+  return apiFetch("/api/v1/payment-settings");
+}
+
+export function getPlatformPaymentQrUrl(): string {
+  return `${API_BASE_URL}/api/v1/payment-settings/qr`;
+}
+
+export async function updateAdminPaymentSettingsApi(payload: {
+  receivingMethod: PaymentProviderType;
+  accountName: string;
+  accountNumber: string;
+  bankName?: string;
+  finalCommissionPercent: number;
+  removeQr?: boolean;
+  qrImage?: { name: string; dataUrl: string } | null;
+}): Promise<{ message: string }> {
+  const res = await apiFetch<{ message: string }>("/api/v1/admin/payment-settings", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+  notifyAdminDataUpdated();
+  return res;
+}
+
+export function getPaymentScreenshotUrl(paymentId: string): string {
+  return `${API_BASE_URL}/api/v1/payments/${encodeURIComponent(paymentId)}/screenshot`;
+}
+
+export function getPayoutScreenshotUrl(payoutId: string): string {
+  return `${API_BASE_URL}/api/v1/payouts/${encodeURIComponent(payoutId)}/screenshot`;
+}
+
+export function getTechnicianPayoutQrUrl(): string {
+  return `${API_BASE_URL}/api/v1/technician/payout-qr`;
+}
+
+export function getAdminTechnicianPayoutQrUrl(technicianId: string): string {
+  return `${API_BASE_URL}/api/v1/admin/technicians/${encodeURIComponent(technicianId)}/payout-qr`;
+}
+
+export function fetchTechnicianPayouts(): Promise<{
+  confirmedNetEarnings: number;
+  pendingCount: number;
+  incomingConfirmedPayments: IncomingConfirmedPaymentApiItem[];
+  payouts: TechnicianPayoutApiItem[];
+}> {
+  return apiFetch("/api/v1/technician/payouts");
+}
+
+export async function confirmTechnicianPayoutApi(payoutId: string): Promise<{
+  chatUnlocked: boolean;
+  paymentType: "ADVANCE" | "FINAL";
+}> {
+  const res = await apiFetch<{ chatUnlocked: boolean; paymentType: "ADVANCE" | "FINAL" }>(
+    `/api/v1/technician/payouts/${encodeURIComponent(payoutId)}/confirm`,
+    { method: "PATCH" }
+  );
+  notifyAdminDataUpdated();
+  return res;
+}
+
+export async function disputeTechnicianPayoutApi(
+  payoutId: string,
+  reason: string
+): Promise<void> {
+  await apiFetch(`/api/v1/technician/payouts/${encodeURIComponent(payoutId)}/dispute`, {
+    method: "PATCH",
+    body: JSON.stringify({ reason }),
   });
   notifyAdminDataUpdated();
 }
@@ -348,8 +549,19 @@ export interface ApprovedTechnicianApiItem {
   availableSlots: string[];
 }
 
+export interface AttachedImageApiItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  hasFile: boolean;
+}
+
 export interface BookingApiItem {
   id: string;
+  aiRequestId: string | null;
+  cropName: string | null;
+  aiDescription: string | null;
   farmerId: string;
   farmerName: string;
   farmerDistrict: string;
@@ -366,7 +578,16 @@ export interface BookingApiItem {
   chatRoomId: string | null;
   advancePaid: boolean;
   finalPaid: boolean;
+  finalConfirmed?: boolean;
+  advancePaymentStatus?: string | null;
+  advanceRejectionReason?: string | null;
+  advancePayoutStatus?: string | null;
+  finalPaymentStatus?: string | null;
+  finalRejectionReason?: string | null;
+  finalPayoutStatus?: string | null;
+  techHasPayoutAccount?: boolean;
   createdAt: string;
+  images: AttachedImageApiItem[];
 }
 
 export interface ChatRoomApiItem {
@@ -377,6 +598,7 @@ export interface ChatRoomApiItem {
   technicianId: string;
   technicianName: string;
   bookingStatus: string;
+  finalPaid: boolean;
   scheduledStartAt: string;
   farmerNote: string;
   lastMessage: string | null;
@@ -390,6 +612,9 @@ export interface ChatMessageApiItem {
   senderName: string;
   messageType: "TEXT" | "IMAGE";
   content: string;
+  imageName?: string | null;
+  imageMimeType?: string | null;
+  hasImage?: boolean;
   createdAt: string;
 }
 
@@ -413,11 +638,20 @@ export function createBookingApi(payload: {
   scheduledDate: string;
   scheduledSlot: string;
   farmerNote?: string;
+  aiRequestId?: string;
+  images?: Array<{ name: string; dataUrl: string }>;
 }): Promise<{ id: string; status: string }> {
   return apiFetch("/api/v1/bookings", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function getAiRequestImageUrl(
+  requestId: string,
+  imageId: string
+): string {
+  return `${API_BASE_URL}/api/v1/ai/requests/${encodeURIComponent(requestId)}/images/${encodeURIComponent(imageId)}`;
 }
 
 export function fetchMyBookings(): Promise<{ bookings: BookingApiItem[] }> {
@@ -436,22 +670,28 @@ export function rejectBookingApi(id: string): Promise<{ id: string; status: stri
   });
 }
 
-export function payBookingApi(
+export function submitBookingPaymentApi(
   id: string,
   payload: {
     paymentType: "ADVANCE" | "FINAL";
-    provider: "ESEWA" | "KHALTI" | "QR";
+    provider: PaymentProviderType;
     referenceId?: string;
+    idempotencyKey?: string;
+    screenshot: { name: string; dataUrl: string };
   }
 ): Promise<{
+  id: string;
   bookingId: string;
   paymentType: string;
   provider: string;
+  amount: number;
+  commissionPercentSnapshot: number;
+  adminCommissionAmount: number;
+  technicianPayoutAmount: number;
   status: string;
-  bookingStatus: string;
 }> {
-  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/pay`, {
-    method: "PATCH",
+  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/payments`, {
+    method: "POST",
     body: JSON.stringify(payload),
   });
 }
@@ -466,6 +706,13 @@ export function completeBookingApi(
   });
 }
 
+export function getChatMessageImageUrl(
+  bookingId: string,
+  messageId: string
+): string {
+  return `${API_BASE_URL}/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages/${encodeURIComponent(messageId)}/image`;
+}
+
 export function fetchMyChatRooms(): Promise<{ rooms: ChatRoomApiItem[] }> {
   return apiFetch("/api/v1/chat-rooms");
 }
@@ -473,6 +720,7 @@ export function fetchMyChatRooms(): Promise<{ rooms: ChatRoomApiItem[] }> {
 export function fetchBookingMessages(bookingId: string): Promise<{
   roomId: string;
   bookingId: string;
+  finalPaid: boolean;
   messages: ChatMessageApiItem[];
 }> {
   return apiFetch(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages`);
@@ -480,11 +728,25 @@ export function fetchBookingMessages(bookingId: string): Promise<{
 
 export function sendBookingMessage(
   bookingId: string,
-  content: string
+  payload:
+    | string
+    | {
+        messageType?: "TEXT" | "IMAGE";
+        content?: string;
+        image?: { name: string; dataUrl: string };
+      }
 ): Promise<{ message: ChatMessageApiItem }> {
+  const body =
+    typeof payload === "string"
+      ? { messageType: "TEXT", content: payload }
+      : {
+          messageType: payload.messageType ?? (payload.image ? "IMAGE" : "TEXT"),
+          content: payload.content ?? "",
+          ...(payload.image ? { image: payload.image } : {}),
+        };
   return apiFetch(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages`, {
     method: "POST",
-    body: JSON.stringify({ content }),
+    body: JSON.stringify(body),
   });
 }
 
@@ -555,6 +817,12 @@ export interface TechnicianProfileApiItem {
   reviewNote: string | null;
   reviewedAt: string | null;
   submittedAt: string | null;
+  payoutMethod: PaymentProviderType | "";
+  payoutAccountName: string;
+  payoutAccountNumber: string;
+  payoutBankName: string;
+  payoutQrMimeType: string | null;
+  hasPayoutQr: boolean;
 }
 
 export interface TechnicianDocApiItem {
@@ -598,6 +866,12 @@ export async function updateTechnicianProfileApi(payload: {
   province: string;
   district: string;
   availabilityStatus: "AVAILABLE" | "UNAVAILABLE";
+  payoutMethod: PaymentProviderType;
+  payoutAccountName: string;
+  payoutAccountNumber: string;
+  payoutBankName?: string;
+  payoutQr?: { name: string; dataUrl: string } | null;
+  removePayoutQr?: boolean;
 }): Promise<{ message: string }> {
   const res = await apiFetch<{ message: string }>("/api/v1/technician/profile", {
     method: "PUT",
@@ -614,6 +888,11 @@ export async function submitTechnicianVerificationApi(payload: {
   consultationFee: number;
   province: string;
   district: string;
+  payoutMethod: PaymentProviderType;
+  payoutAccountName: string;
+  payoutAccountNumber: string;
+  payoutBankName?: string;
+  payoutQr?: { name: string; dataUrl: string } | null;
   documents: Array<{
     id?: string;
     name: string;
@@ -724,6 +1003,7 @@ export interface AiRequestApiItem {
     bucket: string;
     mimeType: string;
     sizeBytes: number;
+    hasFile: boolean;
   }>;
 }
 

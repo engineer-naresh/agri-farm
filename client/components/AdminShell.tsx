@@ -12,7 +12,11 @@ import {
   logoutRequest,
 } from "@/lib/api";
 
-export type AdminNavKey = "dashboard" | "verification" | "records";
+export type AdminNavKey =
+  | "dashboard"
+  | "verification"
+  | "records"
+  | "payment-settings";
 
 export function AdminShell({
   activeKey,
@@ -68,7 +72,11 @@ export function AdminShell({
         .then((data) => {
           if (!active) return;
           setPendingTechCount(data.summary.pendingVerification);
-          setPendingQrCount(data.summary.pendingQr);
+          setPendingQrCount(
+            data.summary.pendingPaymentReviews +
+              data.summary.pendingPayoutTransfers +
+              data.summary.disputedPayouts
+          );
         })
         .catch(() => {
           // Badge refresh is best-effort
@@ -130,6 +138,18 @@ export function AdminShell({
       icon: (
         <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 6h16M4 12h16M4 18h10" />
+        </svg>
+      ),
+    },
+    {
+      key: "payment-settings",
+      label: "Payment Settings",
+      href: "/dashboard/admin/payment-settings",
+      badge: 0,
+      icon: (
+        <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <line x1="2" y1="10" x2="22" y2="10" />
         </svg>
       ),
     },

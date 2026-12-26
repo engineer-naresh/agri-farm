@@ -353,6 +353,84 @@ export async function meController(
   }
 }
 
+export async function changePasswordController(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  try {
+    if (!req.auth) {
+      res.status(401).json({ message: "Authentication required." });
+      return;
+    }
+
+    const body = req.body as
+      | { currentPassword?: unknown; newPassword?: unknown; confirmPassword?: unknown }
+      | undefined;
+
+    const currentPassword =
+      typeof body?.currentPassword === "string" ? body.currentPassword : "";
+    const newPassword =
+      typeof body?.newPassword === "string" ? body.newPassword : "";
+    const confirmPassword =
+      typeof body?.confirmPassword === "string" ? body.confirmPassword : undefined;
+
+    if (!currentPassword) {
+      res.status(400).json({ message: "Current password is required." });
+      return;
+    }
+    if (newPassword.length < 8) {
+      res.status(400).json({ message: "New password must be at least 8 characters long." });
+      return;
+    }
+    if (confirmPassword !== undefined && confirmPassword !== newPassword) {
+      res.status(400).json({ message: "New password and confirmation do not match." });
+      return;
+    }
+    if (newPassword === currentPassword) {
+      res
+        .status(400)
+        .json({ message: "New password must be different from your current password." });
+      return;
+    }
+
+    const user = await User.findByPk(req.auth.sub);
+    if (!user || !user.isActive) {
+      clearSessionCookie(res);
+      res.status(401).json({ message: "Account not found or inactive." });
+      return;
+    }
+    if (user.role !== "FARMER" && user.role !== "TECHNICIAN") {
+      res.status(403).json({ message: "Forbidden: insufficient role." });
+      return;
+    }
+    if (!user.passwordHash) {
+      res.status(400).json({ message: "Password login is not configured for this account." });
+      return;
+    }
+
+    const matches = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!matches) {
+      res.status(401).json({ message: "Current password is incorrect." });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await user.update({ passwordHash });
+
+    const token = signSessionToken({
+      sub: user.id,
+      role: user.role,
+      email: user.email,
+    });
+    setSessionCookie(res, token);
+
+    res.status(200).json({ message: "Password updated successfully." });
+  } catch (error) {
+    console.error("Change password error:", error);
+    res.status(500).json({ message: "Internal server error." });
+  }
+}
+
 export function logoutController(_req: Request, res: Response): void {
   clearSessionCookie(res);
   res.status(200).json({ message: "Logged out successfully." });

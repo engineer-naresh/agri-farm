@@ -4,6 +4,47 @@ import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/index.js";
 import type { AuthenticatedRequest } from "../../shared/auth.middleware.js";
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_BOOKING_IMAGES = 5;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_CHAT_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png"]);
+
+function hasValidImageSignature(mimeType: string, buffer: Buffer): boolean {
+  if (mimeType === "image/png") {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    );
+  }
+  if (mimeType === "image/jpeg") {
+    return (
+      buffer.length >= 3 &&
+      buffer[0] === 0xff &&
+      buffer[1] === 0xd8 &&
+      buffer[2] === 0xff
+    );
+  }
+  return false;
+}
+
+function parseImageDataUrl(
+  dataUrl: string
+): { mimeType: string; buffer: Buffer } | null {
+  const match = /^data:(image\/(?:jpeg|png));base64,(.+)$/.exec(dataUrl);
+  if (!match || !match[1] || !match[2]) return null;
+  const buffer = Buffer.from(match[2], "base64");
+  if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) return null;
+  if (!hasValidImageSignature(match[1], buffer)) return null;
+  return { mimeType: match[1], buffer };
+}
+
 function paramStr(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
@@ -131,6 +172,8 @@ export async function createBooking(
         scheduledDate?: unknown;
         scheduledSlot?: unknown;
         farmerNote?: unknown;
+        aiRequestId?: unknown;
+        images?: unknown;
       }
     | undefined;
 
@@ -138,13 +181,51 @@ export async function createBooking(
   const scheduledDate = typeof body?.scheduledDate === "string" ? body.scheduledDate.trim() : "";
   const scheduledSlot = typeof body?.scheduledSlot === "string" ? body.scheduledSlot.trim() : "";
   const farmerNote = typeof body?.farmerNote === "string" ? body.farmerNote.trim() : "";
+  const rawAiRequestId =
+    typeof body?.aiRequestId === "string" ? body.aiRequestId.trim() : "";
+  const rawImages = Array.isArray(body?.images) ? body.images : [];
 
   if (!technicianId || !scheduledDate) {
     res.status(400).json({ message: "Technician and scheduled date are required." });
     return;
   }
+  if (rawAiRequestId && !UUID_REGEX.test(rawAiRequestId)) {
+    res.status(400).json({ message: "Invalid linked diagnosis ID." });
+    return;
+  }
+  if (rawImages.length > MAX_BOOKING_IMAGES) {
+    res.status(400).json({ message: `Maximum ${MAX_BOOKING_IMAGES} photos can be attached.` });
+    return;
+  }
 
-  const startAt = new Date(`${scheduledDate}T09:00:00.000Z`);
+  const uploadedImages: Array<{
+    name: string;
+    mimeType: string;
+    buffer: Buffer;
+  }> = [];
+  for (const item of rawImages) {
+    if (typeof item !== "object" || item === null) continue;
+    const img = item as Record<string, unknown>;
+    const name = typeof img.name === "string" ? img.name.trim() : "photo.jpg";
+    const dataUrl = typeof img.dataUrl === "string" ? img.dataUrl : "";
+    const parsed = parseImageDataUrl(dataUrl);
+    if (!parsed) {
+      res.status(400).json({
+        message: `${name}: only valid PNG or JPEG images up to 10 MB are allowed.`,
+      });
+      return;
+    }
+    uploadedImages.push({ name, mimeType: parsed.mimeType, buffer: parsed.buffer });
+  }
+
+  const timeMatch = /\b(\d{1,2}):(\d{2})\b/.exec(scheduledSlot);
+  const hh = timeMatch
+    ? String(Math.min(23, Math.max(0, Number(timeMatch[1])))).padStart(2, "0")
+    : "09";
+  const mm = timeMatch
+    ? String(Math.min(59, Math.max(0, Number(timeMatch[2])))).padStart(2, "0")
+    : "00";
+  const startAt = new Date(`${scheduledDate}T${hh}:${mm}:00.000Z`);
   if (Number.isNaN(startAt.getTime())) {
     res.status(400).json({ message: "Invalid scheduled date." });
     return;
@@ -172,6 +253,107 @@ export async function createBooking(
       return;
     }
 
+    let linkedAiRequestId: string | null = null;
+    if (rawAiRequestId) {
+      const [existingReq] = await sequelize.query<{
+        id: string;
+        status: string;
+      }>(
+        `SELECT id, status::text AS status FROM ai_requests WHERE id = :rawAiRequestId AND farmer_id = :farmerId LIMIT 1`,
+        { replacements: { rawAiRequestId, farmerId }, type: QueryTypes.SELECT, transaction }
+      );
+      if (!existingReq) {
+        await transaction.rollback();
+        res.status(404).json({ message: "Linked AI diagnosis request not found." });
+        return;
+      }
+      linkedAiRequestId = existingReq.id;
+
+      if (uploadedImages.length > 0) {
+        const [countRow] = await sequelize.query<{ cnt: string }>(
+          `SELECT COUNT(*)::text AS cnt FROM ai_request_images WHERE ai_request_id = :linkedAiRequestId`,
+          { replacements: { linkedAiRequestId }, type: QueryTypes.SELECT, transaction }
+        );
+        const existingCount = Number(countRow?.cnt ?? 0);
+        if (existingCount + uploadedImages.length > MAX_BOOKING_IMAGES) {
+          await transaction.rollback();
+          res.status(400).json({
+            message: `This case can have at most ${MAX_BOOKING_IMAGES} photos total (${existingCount} already attached).`,
+          });
+          return;
+        }
+      }
+
+      if (
+        existingReq.status === "AI_COMPLETED" ||
+        existingReq.status === "TECHNICIAN_RECOMMENDED" ||
+        existingReq.status === "SUBMITTED"
+      ) {
+        await sequelize.query(
+          `UPDATE ai_requests SET status = 'BOOKED', updated_at = NOW() WHERE id = :linkedAiRequestId`,
+          { replacements: { linkedAiRequestId }, transaction }
+        );
+      }
+    } else if (uploadedImages.length > 0) {
+      const [crop] = await sequelize.query<{ id: string }>(
+        `
+        SELECT id FROM crops
+        WHERE is_active = true
+        ORDER BY (code = 'OTHER_CROP') DESC, name ASC
+        LIMIT 1
+        `,
+        { type: QueryTypes.SELECT, transaction }
+      );
+      if (!crop) {
+        await transaction.rollback();
+        res.status(400).json({ message: "No active crop category available to attach photos." });
+        return;
+      }
+      const [newReq] = await sequelize.query<{ id: string }>(
+        `
+        INSERT INTO ai_requests (id, farmer_id, crop_id, description, status, created_at, updated_at)
+        VALUES (gen_random_uuid(), :farmerId, :cropId, :description, 'BOOKED', NOW(), NOW())
+        RETURNING id
+        `,
+        {
+          replacements: {
+            farmerId,
+            cropId: crop.id,
+            description: farmerNote || "Direct technician booking consultation photos",
+          },
+          type: QueryTypes.SELECT,
+          transaction,
+        }
+      );
+      linkedAiRequestId = newReq?.id ?? null;
+    }
+
+    if (linkedAiRequestId && uploadedImages.length > 0) {
+      for (const img of uploadedImages) {
+        const safeName = img.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+        await sequelize.query(
+          `
+          INSERT INTO ai_request_images (
+            id, ai_request_id, storage_bucket, storage_key, mime_type, size_bytes, file_data, created_at
+          )
+          VALUES (
+            gen_random_uuid(), :aiRequestId, 'ai-request-images', :storageKey, :mimeType, :sizeBytes, :fileData, NOW()
+          )
+          `,
+          {
+            replacements: {
+              aiRequestId: linkedAiRequestId,
+              storageKey: `${linkedAiRequestId}/${safeName}`,
+              mimeType: img.mimeType,
+              sizeBytes: img.buffer.length,
+              fileData: img.buffer,
+            },
+            transaction,
+          }
+        );
+      }
+    }
+
     const totalFee = Number(tech.consultation_fee);
     const advanceAmount = Math.round(totalFee * 0.2);
     const finalAmount = totalFee - advanceAmount;
@@ -182,12 +364,12 @@ export async function createBooking(
     const [inserted] = await sequelize.query<{ id: string }>(
       `
       INSERT INTO bookings (
-        id, farmer_id, technician_id, scheduled_start_at, scheduled_end_at,
+        id, ai_request_id, farmer_id, technician_id, scheduled_start_at, scheduled_end_at,
         consultation_fee_snapshot, advance_amount, final_amount,
         status, farmer_note, created_at, updated_at
       )
       VALUES (
-        gen_random_uuid(), :farmerId, :technicianId, :startAt, :endAt,
+        gen_random_uuid(), :aiRequestId, :farmerId, :technicianId, :startAt, :endAt,
         :totalFee, :advanceAmount, :finalAmount,
         'PENDING_TECHNICIAN', :note, NOW(), NOW()
       )
@@ -195,6 +377,7 @@ export async function createBooking(
       `,
       {
         replacements: {
+          aiRequestId: linkedAiRequestId,
           farmerId,
           technicianId,
           startAt: startAt.toISOString(),
@@ -257,6 +440,9 @@ export async function listMyBookings(
 
     const rows = await sequelize.query<{
       id: string;
+      ai_request_id: string | null;
+      crop_name: string | null;
+      ai_description: string | null;
       farmer_id: string;
       farmer_name: string;
       farmer_district: string | null;
@@ -273,11 +459,22 @@ export async function listMyBookings(
       chat_room_id: string | null;
       advance_paid: boolean;
       final_paid: boolean;
+      final_confirmed: boolean;
+      advance_payment_status: string | null;
+      advance_rejection_reason: string | null;
+      advance_payout_status: string | null;
+      final_payment_status: string | null;
+      final_rejection_reason: string | null;
+      final_payout_status: string | null;
+      tech_has_payout_account: boolean;
       created_at: Date;
     }>(
       `
       SELECT
         b.id,
+        b.ai_request_id,
+        c.name AS crop_name,
+        ar.description AS ai_description,
         b.farmer_id,
         f.name AS farmer_name,
         fp.district AS farmer_district,
@@ -292,20 +489,47 @@ export async function listMyBookings(
         b.status::text AS status,
         b.farmer_note,
         cr.id AS chat_room_id,
-        EXISTS (
-          SELECT 1 FROM payments p
-          WHERE p.booking_id = b.id AND p.payment_type = 'ADVANCE' AND p.status = 'SUCCESS'
+        (
+          EXISTS (
+            SELECT 1 FROM payments p
+            JOIN payment_payouts pp ON pp.payment_id = p.id
+            WHERE p.booking_id = b.id AND p.payment_type = 'ADVANCE' AND pp.status = 'TECH_CONFIRMED'
+          )
+          OR EXISTS (
+            SELECT 1 FROM payments p
+            WHERE p.booking_id = b.id AND p.payment_type = 'ADVANCE' AND p.status = 'SUCCESS'
+          )
         ) AS advance_paid,
+        (
+          EXISTS (
+            SELECT 1 FROM payments p
+            JOIN payment_payouts pp ON pp.payment_id = p.id
+            WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND pp.status = 'TECH_CONFIRMED'
+          )
+          OR EXISTS (
+            SELECT 1 FROM payments p
+            WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status = 'SUCCESS'
+          )
+        ) AS final_paid,
         EXISTS (
           SELECT 1 FROM payments p
-          WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status = 'SUCCESS'
-        ) AS final_paid,
+          WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status IN ('ADMIN_CONFIRMED', 'SUCCESS')
+        ) AS final_confirmed,
+        (SELECT p.status::text FROM payments p WHERE p.booking_id = b.id AND p.payment_type = 'ADVANCE' ORDER BY p.created_at DESC LIMIT 1) AS advance_payment_status,
+        (SELECT p.rejection_reason FROM payments p WHERE p.booking_id = b.id AND p.payment_type = 'ADVANCE' ORDER BY p.created_at DESC LIMIT 1) AS advance_rejection_reason,
+        (SELECT pp.status::text FROM payment_payouts pp JOIN payments p ON p.id = pp.payment_id WHERE p.booking_id = b.id AND p.payment_type = 'ADVANCE' ORDER BY pp.created_at DESC LIMIT 1) AS advance_payout_status,
+        (SELECT p.status::text FROM payments p WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' ORDER BY p.created_at DESC LIMIT 1) AS final_payment_status,
+        (SELECT p.rejection_reason FROM payments p WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' ORDER BY p.created_at DESC LIMIT 1) AS final_rejection_reason,
+        (SELECT pp.status::text FROM payment_payouts pp JOIN payments p ON p.id = pp.payment_id WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' ORDER BY pp.created_at DESC LIMIT 1) AS final_payout_status,
+        (tp.payout_method IS NOT NULL AND COALESCE(btrim(tp.payout_account_name), '') <> '' AND COALESCE(btrim(tp.payout_account_number), '') <> '') AS tech_has_payout_account,
         b.created_at
       FROM bookings b
       JOIN users f ON f.id = b.farmer_id
       LEFT JOIN farmer_profiles fp ON fp.user_id = b.farmer_id
       JOIN users t ON t.id = b.technician_id
       LEFT JOIN technician_profiles tp ON tp.user_id = b.technician_id
+      LEFT JOIN ai_requests ar ON ar.id = b.ai_request_id
+      LEFT JOIN crops c ON c.id = ar.crop_id
       LEFT JOIN chat_rooms cr ON cr.booking_id = b.id
       WHERE ${filterCol} = :userId
       ORDER BY b.created_at DESC
@@ -313,9 +537,62 @@ export async function listMyBookings(
       { replacements: { userId }, type: QueryTypes.SELECT }
     );
 
+    const requestIds = Array.from(
+      new Set(
+        rows
+          .map((r) => r.ai_request_id)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const imagesByRequest = new Map<
+      string,
+      Array<{
+        id: string;
+        name: string;
+        mimeType: string;
+        sizeBytes: number;
+        hasFile: boolean;
+      }>
+    >();
+
+    if (requestIds.length > 0) {
+      const imgRows = await sequelize.query<{
+        id: string;
+        ai_request_id: string;
+        storage_key: string;
+        mime_type: string;
+        size_bytes: string;
+        has_file: boolean;
+      }>(
+        `
+        SELECT id, ai_request_id, storage_key, mime_type,
+               size_bytes::text AS size_bytes,
+               (file_data IS NOT NULL) AS has_file
+        FROM ai_request_images
+        WHERE ai_request_id IN (:requestIds)
+        ORDER BY created_at ASC
+        `,
+        { replacements: { requestIds }, type: QueryTypes.SELECT }
+      );
+      for (const img of imgRows) {
+        const list = imagesByRequest.get(img.ai_request_id) ?? [];
+        list.push({
+          id: img.id,
+          name: img.storage_key.split("/").pop() ?? "photo",
+          mimeType: img.mime_type,
+          sizeBytes: Number(img.size_bytes),
+          hasFile: Boolean(img.has_file),
+        });
+        imagesByRequest.set(img.ai_request_id, list);
+      }
+    }
+
     res.status(200).json({
       bookings: rows.map((r) => ({
         id: r.id,
+        aiRequestId: r.ai_request_id,
+        cropName: r.crop_name,
+        aiDescription: r.ai_description,
         farmerId: r.farmer_id,
         farmerName: r.farmer_name,
         farmerDistrict: r.farmer_district ?? "—",
@@ -332,7 +609,16 @@ export async function listMyBookings(
         chatRoomId: r.chat_room_id,
         advancePaid: Boolean(r.advance_paid),
         finalPaid: Boolean(r.final_paid),
+        finalConfirmed: Boolean(r.final_confirmed),
+        advancePaymentStatus: r.advance_payment_status,
+        advanceRejectionReason: r.advance_rejection_reason,
+        advancePayoutStatus: r.advance_payout_status,
+        finalPaymentStatus: r.final_payment_status,
+        finalRejectionReason: r.final_rejection_reason,
+        finalPayoutStatus: r.final_payout_status,
+        techHasPayoutAccount: Boolean(r.tech_has_payout_account),
         createdAt: r.created_at,
+        images: r.ai_request_id ? (imagesByRequest.get(r.ai_request_id) ?? []) : [],
       })),
     });
   } catch (error) {
@@ -376,6 +662,32 @@ export async function acceptBooking(
       return;
     }
 
+    const [techPayout] = await sequelize.query<{
+      payout_method: string | null;
+      payout_account_name: string | null;
+      payout_account_number: string | null;
+    }>(
+      `
+      SELECT payout_method::text AS payout_method, payout_account_name, payout_account_number
+      FROM technician_profiles
+      WHERE user_id = :techId
+      LIMIT 1
+      `,
+      { replacements: { techId }, type: QueryTypes.SELECT, transaction }
+    );
+    if (
+      !techPayout?.payout_method ||
+      !techPayout.payout_account_name?.trim() ||
+      !techPayout.payout_account_number?.trim()
+    ) {
+      await transaction.rollback();
+      res.status(400).json({
+        message:
+          "Please add your receiving payout account details in Profile & Availability before accepting bookings.",
+      });
+      return;
+    }
+
     await sequelize.query(
       `
       UPDATE bookings
@@ -387,28 +699,13 @@ export async function acceptBooking(
 
     await sequelize.query(
       `
-      INSERT INTO payments (id, booking_id, payment_type, provider, amount, currency, idempotency_key, status, created_at, updated_at)
-      VALUES (gen_random_uuid(), :bookingId, 'ADVANCE', 'ESEWA', :amount, 'NPR', :idemKey, 'PENDING', NOW(), NOW())
-      `,
-      {
-        replacements: {
-          bookingId,
-          amount: Number(booking.advance_amount),
-          idemKey: `adv_${bookingId}_${crypto.randomUUID().slice(0, 8)}`,
-        },
-        transaction,
-      }
-    );
-
-    await sequelize.query(
-      `
       INSERT INTO notifications (id, user_id, type, title, body, channel, status, related_entity_type, related_entity_id, created_at)
       VALUES (gen_random_uuid(), :farmerId, 'BOOKING_ACCEPTED', 'Booking accepted', :body, 'IN_APP', 'PENDING', 'BOOKING', :bookingId, NOW())
       `,
       {
         replacements: {
           farmerId: booking.farmer_id,
-          body: `Your booking was accepted. Please pay the 20% advance (Rs ${booking.advance_amount}) to open chat.`,
+          body: `Your booking was accepted. Please pay the 20% advance (Rs ${booking.advance_amount}) to the single admin account and upload your screenshot.`,
           bookingId,
         },
         transaction,
@@ -628,6 +925,7 @@ export async function listMyChatRooms(
       technician_id: string;
       technician_name: string;
       booking_status: string;
+      final_paid: boolean;
       scheduled_start_at: Date;
       farmer_note: string | null;
       last_message: string | null;
@@ -643,6 +941,10 @@ export async function listMyChatRooms(
         b.technician_id,
         t.name AS technician_name,
         b.status::text AS booking_status,
+        EXISTS (
+          SELECT 1 FROM payments p
+          WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status IN ('ADMIN_CONFIRMED', 'SUCCESS')
+        ) AS final_paid,
         b.scheduled_start_at,
         b.farmer_note,
         lm.content AS last_message,
@@ -674,11 +976,14 @@ export async function listMyChatRooms(
         technicianId: r.technician_id,
         technicianName: r.technician_name,
         bookingStatus: r.booking_status,
+        finalPaid: Boolean(r.final_paid),
         scheduledStartAt: r.scheduled_start_at,
         farmerNote: r.farmer_note ?? "",
         lastMessage:
           r.last_message_type === "IMAGE"
-            ? "Photo sent"
+            ? r.last_message?.trim()
+              ? `Photo: ${r.last_message.trim()}`
+              : "Photo sent"
             : (r.last_message ?? null),
         lastMessageAt: r.last_message_at,
       })),
@@ -705,9 +1010,17 @@ export async function getBookingMessages(
       room_id: string;
       farmer_id: string;
       technician_id: string;
+      final_paid: boolean;
     }>(
       `
-      SELECT cr.id AS room_id, b.farmer_id, b.technician_id
+      SELECT
+        cr.id AS room_id,
+        b.farmer_id,
+        b.technician_id,
+        EXISTS (
+          SELECT 1 FROM payments p
+          WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status IN ('ADMIN_CONFIRMED', 'SUCCESS')
+        ) AS final_paid
       FROM chat_rooms cr
       JOIN bookings b ON b.id = cr.booking_id
       WHERE b.id = :bookingId
@@ -731,6 +1044,9 @@ export async function getBookingMessages(
       sender_name: string;
       message_type: string;
       content: string | null;
+      image_storage_key: string | null;
+      image_mime_type: string | null;
+      has_image: boolean;
       created_at: Date;
     }>(
       `
@@ -741,6 +1057,9 @@ export async function getBookingMessages(
         u.name AS sender_name,
         m.message_type::text AS message_type,
         m.content,
+        m.image_storage_key,
+        m.image_mime_type,
+        (m.image_data IS NOT NULL) AS has_image,
         m.created_at
       FROM messages m
       JOIN users u ON u.id = m.sender_id
@@ -753,6 +1072,7 @@ export async function getBookingMessages(
     res.status(200).json({
       roomId: room.room_id,
       bookingId,
+      finalPaid: Boolean(room.final_paid),
       messages: messages.map((m) => ({
         id: m.id,
         senderId: m.sender_id,
@@ -760,6 +1080,11 @@ export async function getBookingMessages(
         senderName: m.sender_name,
         messageType: m.message_type,
         content: m.content ?? "",
+        imageName: m.image_storage_key
+          ? (m.image_storage_key.split("/").pop() ?? "photo")
+          : null,
+        imageMimeType: m.image_mime_type,
+        hasImage: Boolean(m.has_image),
         createdAt: m.created_at,
       })),
     });
@@ -775,14 +1100,47 @@ export async function postBookingMessage(
 ): Promise<void> {
   const userId = req.auth?.sub;
   const bookingId = paramStr(req.params.bookingId);
-  const body = req.body as { content?: unknown } | undefined;
-  const content = typeof body?.content === "string" ? body.content.trim() : "";
+  const body = req.body as
+    | {
+        messageType?: unknown;
+        content?: unknown;
+        image?: unknown;
+      }
+    | undefined;
 
   if (!userId) {
     res.status(401).json({ message: "Authentication required." });
     return;
   }
-  if (!content) {
+
+  const content = typeof body?.content === "string" ? body.content.trim() : "";
+  const rawImage =
+    typeof body?.image === "object" && body.image !== null
+      ? (body.image as { name?: unknown; dataUrl?: unknown })
+      : null;
+  const isImageMessage =
+    body?.messageType === "IMAGE" || (body?.messageType === undefined && rawImage !== null);
+
+  let parsedImage: { name: string; mimeType: string; buffer: Buffer } | null = null;
+  if (isImageMessage) {
+    const rawName =
+      typeof rawImage?.name === "string" && rawImage.name.trim()
+        ? rawImage.name.trim()
+        : "photo.jpg";
+    const dataUrl = typeof rawImage?.dataUrl === "string" ? rawImage.dataUrl : "";
+    const parsed = parseImageDataUrl(dataUrl);
+    if (!parsed) {
+      res.status(400).json({
+        message: "Only valid PNG or JPEG images up to 10 MB are allowed.",
+      });
+      return;
+    }
+    parsedImage = {
+      name: rawName,
+      mimeType: parsed.mimeType,
+      buffer: parsed.buffer,
+    };
+  } else if (!content) {
     res.status(400).json({ message: "Message content cannot be empty." });
     return;
   }
@@ -794,12 +1152,22 @@ export async function postBookingMessage(
       farmer_id: string;
       technician_id: string;
       booking_status: string;
+      final_paid: boolean;
     }>(
       `
-      SELECT cr.id AS room_id, b.farmer_id, b.technician_id, b.status::text AS booking_status
+      SELECT
+        cr.id AS room_id,
+        b.farmer_id,
+        b.technician_id,
+        b.status::text AS booking_status,
+        EXISTS (
+          SELECT 1 FROM payments p
+          WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status IN ('ADMIN_CONFIRMED', 'SUCCESS')
+        ) AS final_paid
       FROM chat_rooms cr
       JOIN bookings b ON b.id = cr.booking_id
       WHERE b.id = :bookingId
+      FOR UPDATE OF b
       `,
       { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
     );
@@ -814,22 +1182,70 @@ export async function postBookingMessage(
       res.status(403).json({ message: "Forbidden: not a participant." });
       return;
     }
+    if (room.final_paid) {
+      await transaction.rollback();
+      res.status(403).json({
+        message: "Chat is locked because the final payment has been confirmed by admin.",
+      });
+      return;
+    }
 
-    const [inserted] = await sequelize.query<{
-      id: string;
-      created_at: Date;
-    }>(
-      `
-      INSERT INTO messages (id, chat_room_id, sender_id, message_type, content, created_at)
-      VALUES (gen_random_uuid(), :roomId, :userId, 'TEXT', :content, NOW())
-      RETURNING id, created_at
-      `,
-      {
-        replacements: { roomId: room.room_id, userId, content },
-        type: QueryTypes.SELECT,
-        transaction,
-      }
-    );
+    let inserted: { id: string; created_at: Date } | undefined;
+    let imageName: string | null = null;
+    let imageMimeType: string | null = null;
+
+    if (isImageMessage && parsedImage) {
+      const safeName =
+        parsedImage.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "photo";
+      const storageKey = `${room.room_id}/${crypto.randomUUID()}_${safeName}`;
+      imageName = safeName;
+      imageMimeType = parsedImage.mimeType;
+
+      [inserted] = await sequelize.query<{
+        id: string;
+        created_at: Date;
+      }>(
+        `
+        INSERT INTO messages (
+          id, chat_room_id, sender_id, message_type, content,
+          image_bucket, image_storage_key, image_mime_type, image_data, created_at
+        )
+        VALUES (
+          gen_random_uuid(), :roomId, :userId, 'IMAGE', :content,
+          'chat-images', :storageKey, :mimeType, :imageData, NOW()
+        )
+        RETURNING id, created_at
+        `,
+        {
+          replacements: {
+            roomId: room.room_id,
+            userId,
+            content: content || null,
+            storageKey,
+            mimeType: parsedImage.mimeType,
+            imageData: parsedImage.buffer,
+          },
+          type: QueryTypes.SELECT,
+          transaction,
+        }
+      );
+    } else {
+      [inserted] = await sequelize.query<{
+        id: string;
+        created_at: Date;
+      }>(
+        `
+        INSERT INTO messages (id, chat_room_id, sender_id, message_type, content, created_at)
+        VALUES (gen_random_uuid(), :roomId, :userId, 'TEXT', :content, NOW())
+        RETURNING id, created_at
+        `,
+        {
+          replacements: { roomId: room.room_id, userId, content },
+          type: QueryTypes.SELECT,
+          transaction,
+        }
+      );
+    }
 
     if (room.booking_status === "CONFIRMED") {
       await sequelize.query(
@@ -844,8 +1260,11 @@ export async function postBookingMessage(
         id: inserted?.id,
         senderId: userId,
         senderRole: req.auth?.role ?? "FARMER",
-        messageType: "TEXT",
+        messageType: isImageMessage ? "IMAGE" : "TEXT",
         content,
+        imageName,
+        imageMimeType,
+        hasImage: isImageMessage,
         createdAt: inserted?.created_at,
       },
     });
@@ -853,5 +1272,92 @@ export async function postBookingMessage(
     await transaction.rollback();
     console.error("Post message error:", error);
     res.status(500).json({ message: "Failed to send message." });
+  }
+}
+
+export async function getChatMessageImageFile(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const userId = req.auth?.sub;
+  const bookingId = paramStr(req.params.bookingId);
+  const messageId = paramStr(req.params.messageId);
+
+  if (!userId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(bookingId) || !UUID_REGEX.test(messageId)) {
+    res.status(400).json({ message: "Invalid booking or message ID." });
+    return;
+  }
+
+  try {
+    const [room] = await sequelize.query<{
+      room_id: string;
+      farmer_id: string;
+      technician_id: string;
+    }>(
+      `
+      SELECT cr.id AS room_id, b.farmer_id, b.technician_id
+      FROM chat_rooms cr
+      JOIN bookings b ON b.id = cr.booking_id
+      WHERE b.id = :bookingId
+      LIMIT 1
+      `,
+      { replacements: { bookingId }, type: QueryTypes.SELECT }
+    );
+
+    if (!room) {
+      res.status(404).json({ message: "Chat room not found." });
+      return;
+    }
+    if (room.farmer_id !== userId && room.technician_id !== userId) {
+      res.status(403).json({ message: "Forbidden: not a participant." });
+      return;
+    }
+
+    const [msg] = await sequelize.query<{
+      image_storage_key: string | null;
+      image_mime_type: string | null;
+      image_data: Buffer | null;
+    }>(
+      `
+      SELECT image_storage_key, image_mime_type, image_data
+      FROM messages
+      WHERE id = :messageId AND chat_room_id = :roomId AND message_type = 'IMAGE'
+      LIMIT 1
+      `,
+      { replacements: { messageId, roomId: room.room_id }, type: QueryTypes.SELECT }
+    );
+
+    if (!msg) {
+      res.status(404).json({ message: "Image message not found." });
+      return;
+    }
+    if (!msg.image_data) {
+      res.status(404).json({
+        message: "Image preview unavailable.",
+      });
+      return;
+    }
+
+    const mimeType =
+      msg.image_mime_type && ALLOWED_CHAT_IMAGE_MIME_TYPES.has(msg.image_mime_type)
+        ? msg.image_mime_type
+        : "application/octet-stream";
+    const safeName =
+      (msg.image_storage_key?.split("/").pop() ?? "photo")
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 120) || "photo";
+
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.status(200).send(msg.image_data);
+  } catch (error) {
+    console.error("Get chat message image error:", error);
+    res.status(500).json({ message: "Failed to load chat image." });
   }
 }

@@ -1,6 +1,7 @@
 import { Router } from "express";
-import { requireAuth } from "../../shared/auth.middleware.js";
+import { requireAuth, requireRole } from "../../shared/auth.middleware.js";
 import {
+  changePasswordController,
   loginController,
   logoutController,
   meController,
@@ -17,6 +18,12 @@ authRouter.post("/otp/verify", verifyOtpController);
 authRouter.post("/otp/resend", resendOtpController);
 authRouter.post("/onboarding", requireAuth, onboardingRoleController);
 authRouter.post("/login", loginController);
+authRouter.patch(
+  "/password",
+  requireAuth,
+  requireRole("FARMER", "TECHNICIAN"),
+  changePasswordController
+);
 authRouter.get("/me", requireAuth, meController);
 authRouter.post("/logout", logoutController);
 

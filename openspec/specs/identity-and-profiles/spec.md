@@ -86,3 +86,33 @@ Administrators SHALL be able to transition technician `verification_status` betw
 #### Scenario: Admin rejects or suspends a technician
 - **WHEN** an admin rejects or suspends a technician with a reason
 - **THEN** the system saves `rejection_reason` on `technician_profiles`, records the transition and reason in `admin_action_logs`, notifies the technician, and immediately prevents the technician from receiving new bookings
+
+### Requirement: Technician Payout Account Details
+Technicians MUST configure their receiving payout account (`payout_method` in `ESEWA | KHALTI | QR | BANK_TRANSFER`, `payout_account_name`, `payout_account_number`, optional `payout_bank_name` required when `BANK_TRANSFER`, and optional PNG/JPEG `payout_qr` image) during KYC verification submission and may update them later in their profile. Payout details MUST be visible only to the owning technician and `ADMIN` users.
+
+#### Scenario: Reject KYC submission without payout details
+- **WHEN** a technician submits KYC verification without `payout_method`, `payout_account_name`, or `payout_account_number`
+- **THEN** the system rejects the submission with `400 Bad Request`
+
+#### Scenario: Reject bank transfer payout without bank name
+- **WHEN** a technician selects `BANK_TRANSFER` as `payout_method` without providing `payout_bank_name`
+- **THEN** the system rejects the request with `400 Bad Request`
+
+#### Scenario: Admin views technician payout account during payout transfer
+- **WHEN** an `ADMIN` views an `ADMIN_CONFIRMED` payment ready for Hop 2 transfer
+- **THEN** the system returns the assigned technician's payout details and private payout QR preview (when uploaded)
+
+#### Scenario: Block non-admin and foreign user access to payout QR
+- **WHEN** a farmer or another technician requests a technician's payout QR image endpoint
+- **THEN** the system denies access with `403 Forbidden`
+
+### Requirement: Authenticated Password Change
+Authenticated `FARMER` and `TECHNICIAN` accounts with password login configured SHALL be able to change their password via `PATCH /api/v1/auth/password` from their profile page (`ChangePasswordCard`). The endpoint MUST verify the current password, require a new password of at least 8 characters different from the current password, enforce confirmation match when provided, update the bcrypt `password_hash`, and refresh the signed session cookie.
+
+#### Scenario: Farmer or technician updates password
+- **WHEN** an authenticated `FARMER` or `TECHNICIAN` submits a valid current password and a distinct new password (8+ characters) matching confirmation
+- **THEN** the system updates `password_hash`, refreshes the session cookie, and returns `200 OK`
+
+#### Scenario: Reject wrong current password or weak new password
+- **WHEN** a user submits an incorrect current password, a new password shorter than 8 characters, mismatched confirmation, or the same password
+- **THEN** the system rejects the request (`401` for wrong current password, `400` for validation errors) without modifying `password_hash`

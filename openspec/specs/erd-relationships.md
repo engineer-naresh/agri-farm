@@ -21,7 +21,12 @@ erDiagram
   users ||--o{ bookings : "books (farmer_id)"
   users ||--o{ bookings : "assigned (technician_id)"
   ai_requests ||--o{ bookings : "optional (ai_request_id)"
-  bookings ||--o{ payments : "paid_by"
+  bookings ||--o{ payments : "paid_by (Hop 1: Farmer->Admin)"
+  payments ||--o{ payment_payouts : "settled_by (Hop 2: Admin->Tech)"
+  bookings ||--o{ payment_payouts : "payout_for"
+  users ||--o{ payment_payouts : "receives (technician_id)"
+  users ||--o{ payment_payouts : "sends (sent_by)"
+  users ||--o{ platform_payment_settings : "updates (updated_by)"
   bookings ||--o| chat_rooms : "opens"
   chat_rooms ||--o{ messages : "contains"
   users ||--o{ messages : "sends (sender_id)"
@@ -127,3 +132,14 @@ All 18 canonical tables are live in Supabase PostgreSQL and tracked by `sequeliz
 - `payments_txn_uq`: `UNIQUE (provider, transaction_id) WHERE transaction_id IS NOT NULL`
 - `messages_content_chk`: enforces non-empty `content` (and no image key) for `TEXT`, and required `image_storage_key` for `IMAGE`
 - `reviews_rating_check`: `CHECK (rating >= 1 AND rating <= 5)`
+
+## Schema Migrations (`202612250002`, `202612260001`, `202612270001`, `202612270002`)
+
+See [../changes/two-hop-payment-verification/design.md](../changes/two-hop-payment-verification/design.md) and [../changes/archive/2026-12-26-chat-media-password-and-rebooking/proposal.md](../changes/archive/2026-12-26-chat-media-password-and-rebooking/proposal.md) for full details:
+
+- **Transitional media byte columns**: `ai_request_images.file_data` (`202612250002`) and `messages.image_data` (`202612260001`) add nullable `BYTEA` columns pending Supabase Storage credentials.
+- **Enum updates (`202612270001`)**: `payment_provider` += `'BANK_TRANSFER'`; `payment_status` += `'AWAITING_ADMIN_REVIEW'`, `'ADMIN_CONFIRMED'`, `'ADMIN_REJECTED'`; new `payout_status` (`'SENT_AWAITING_TECH_CONFIRM'`, `'TECH_CONFIRMED'`, `'TECH_DISPUTED'`).
+- **New table `platform_payment_settings` (`202612270001`)** (singleton `id = 1`): single admin receiving account details, optional QR image (`qr_storage_bucket`, `qr_storage_key`, `qr_mime_type`, `qr_size_bytes`, transitional `qr_file_data`), `final_commission_percent` (default `20`), `updated_by` FK -> `users.id`.
+- **Altered `technician_profiles` (`202612270001`)**: add required-at-KYC payout account fields (`payout_method`, `payout_account_name`, `payout_account_number`, optional `payout_bank_name`, optional `payout_qr_*` + transitional `payout_qr_file_data`).
+- **Altered `payments` (`202612270001`, Hop 1: Farmer -> Admin)**: add `commission_percent_snapshot`, `admin_commission_amount`, `technician_payout_amount` (`payments_split_chk`: `admin_commission_amount + technician_payout_amount = amount`), screenshot fields (`screenshot_*` + transitional `screenshot_file_data`), `reviewed_by`, `reviewed_at`, `rejection_reason`, and replace `payments_one_success_uq` with `payments_one_confirmed_uq` (`WHERE status IN ('ADMIN_CONFIRMED', 'SUCCESS')`).
+- **New table `payment_payouts` (`202612270001` & `202612270002`, Hop 2: Admin -> Technician)**: `payment_id` FK -> `payments.id`, `booking_id` FK -> `bookings.id`, `technician_id` FK -> `users.id`, `amount`, `currency`, `payout_method`, `reference_id`, recipient snapshot columns (`recipient_account_name`, `recipient_account_number`, `recipient_bank_name`), screenshot fields (`screenshot_*` + transitional `screenshot_file_data`), `status` (`payout_status`), `sent_by` FK -> `users.id`, `sent_at`, `tech_verified_at`, `dispute_reason`, plus `payouts_one_confirmed_uq` (`UNIQUE (payment_id) WHERE status = 'TECH_CONFIRMED'`).

@@ -7,6 +7,7 @@ import { authRouter } from "./feature/auth/auth.routes.js";
 import { consultationRouter } from "./feature/consultation/consultation.routes.js";
 import { farmerRouter } from "./feature/farmer/farmer.routes.js";
 import { notificationsRouter } from "./feature/notifications/notifications.routes.js";
+import { paymentsRouter } from "./feature/payments/payments.routes.js";
 import { adminRouter } from "./feature/roles/admin/admin.routes.js";
 import { technicianRouter } from "./feature/roles/technician/technician.routes.js";
 import {
@@ -52,6 +53,7 @@ app.use("/api/v1/farmer", farmerRouter);
 app.use("/api/v1/technician", technicianRouter);
 app.use("/api/v1/notifications", notificationsRouter);
 app.use("/api/v1/ai", aiRouter);
+app.use("/api/v1", paymentsRouter);
 app.use("/api/v1", consultationRouter);
 
 app.get(

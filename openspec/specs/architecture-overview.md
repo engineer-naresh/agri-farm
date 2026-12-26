@@ -32,9 +32,9 @@ AI output is **informational guidance, not a confirmed diagnosis**. The farmer r
 | Problem Scope | **Crop and Animal** issues modeled through the `crops` catalog (`subject_type`: `CROP` / `ANIMAL`); PNG/JPEG only; max **5 images** per diagnosis (`ai_request_images`). |
 | AI Caching | Farmer approval timestamp is stored on `ai_requests.farmer_approved_at`; AI output is stored 1:1 in `ai_responses`. |
 | AI & Body Limit | Default Gemini model is **`gemini-3.5-flash-lite`** (overridable via `GEMINI_MODEL`), extracting non-thought text parts. Express JSON payload limit is `30mb` for base64 image and KYC uploads. |
-| Storage | **Supabase Storage** (target). Private buckets (`storage_bucket` + `storage_key`) + short-lived signed URLs for diagnosis, chat, and KYC files (no static `url` column stored on `ai_request_images`). Until Supabase Storage credentials are configured, `technician_documents.file_data` (`BYTEA`) provides transitional private server-side storage for admin KYC review. |
-| Booking & Payments | **20% advance** requested **only after technician accepts**; **80% final** requested at/after completion. Monetary fields use `INT8` whole NPR (matching current runtime and seed scripts). Separate `payments` rows for installments and retry attempts. Providers: `ESEWA`, `KHALTI`, `QR` (manual admin verification for QR; server-side verification for eSewa/Khalti). |
-| Consultation Chat | One `chat_rooms` record per booking; text and image `messages` only (no voice/video in V1). |
+| Storage | **Supabase Storage** (target). Private buckets (`storage_bucket` + `storage_key`) + short-lived signed URLs for diagnosis, chat, and KYC files (no static `url` column stored on `ai_request_images`). Until Supabase Storage credentials are configured, transitional private server-side `BYTEA` columns (`technician_documents.file_data`, `ai_request_images.file_data`, `messages.image_data`, payment/payout `*_file_data`, and QR `*_file_data`) serve authorized previews with `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. |
+| Booking & Payments | **20% advance** requested **only after technician accepts**; **80% final** requested at/after completion. Monetary fields use `INT8` whole NPR. **Target change (`two-hop-payment-verification`)**: every V1 method (`ESEWA`, `KHALTI`, `QR`, `BANK_TRANSFER`) routes through a single admin receiving account (`platform_payment_settings`) with symmetric screenshot proof across Hop 1 (`payments`: Farmer -> Admin) and Hop 2 (`payment_payouts`: Admin -> Technician). Admin retains **20% of `FINAL`** (`0%` on `ADVANCE`). Chat unlocks only on `ADVANCE` payout `TECH_CONFIRMED` and locks on `FINAL` payment `ADMIN_CONFIRMED`. |
+| Consultation Chat | One `chat_rooms` record per booking; text and multi-image `messages` (up to 5 PNG/JPEG per turn, max 10 MB each, streamed privately; no voice/video in V1). Closed chats expose a **Rebook Technician** button linking to `/dashboard/farmer/book-technician?technicianId=<id>`. |
 | Reviews | One 1–5 star review per completed booking by the booking's farmer (`reviews`). |
 | Notifications | In-app `notifications` records + email/SMS channel tracking. |
 | Audit Logs | Single canonical `admin_action_logs` table (duplicate unused `admin_audit_logs` table removed). |
@@ -136,24 +136,41 @@ All 18 tables are managed via `sequelize-cli` migrations in `backend/src/migrati
 
 ## 6. Booking & Payment State Machine
 
+> Updated for the active OpenSpec change `two-hop-payment-verification` (see [../changes/two-hop-payment-verification/design.md](../changes/two-hop-payment-verification/design.md)).
+
 ```text
   PENDING_TECHNICIAN
      |         |
-  (reject)  (accept)
+  (reject)  (accept -- requires technician payout details; no payment row yet)
      v         v
-  REJECTED  ACCEPTED_AWAITING_ADVANCE  <--- (advance FAILED: keep row, allow retry)
+  REJECTED  ACCEPTED_AWAITING_ADVANCE
                |              |
-          (deadline)    (advance SUCCESS)
+          (deadline)    (Farmer pays single admin account + screenshot)
                v              v
-            EXPIRED       CONFIRMED  (create/enable ChatRoom)
-                              |
-                         (start time)
-                              v
-                         IN_PROGRESS
-                              |
-                         (complete)
-                              v
-                          COMPLETED  (request 80% final payment; allow review per policy)
+            EXPIRED    payments: AWAITING_ADMIN_REVIEW
+                         |-- (admin reject + reason) --> ADMIN_REJECTED (retry)
+                         +-- (admin verify & confirm) -> ADMIN_CONFIRMED
+                                                           |
+                                            (admin transfers + payout screenshot)
+                                                           v
+                                            payment_payouts: SENT_AWAITING_TECH_CONFIRM
+                                              |-- (tech dispute + reason) --> TECH_DISPUTED (re-transfer)
+                                              +-- (tech verify receipt) ----> TECH_CONFIRMED
+                                                                                |
+                                                                                v
+                                                                            CONFIRMED (create/unlock ChatRoom)
+                                                                                |
+                                                                           (first message)
+                                                                                v
+                                                                           IN_PROGRESS
+                                                                                |
+                                                                           (complete)
+                                                                                v
+                                                                            COMPLETED
+                                                                                |
+                                                         (FINAL 80% same Hop 1 -> Hop 2 flow:
+                                                          - Chat locks at FINAL ADMIN_CONFIRMED
+                                                          - Admin keeps 20% of FINAL, sends 80% to tech)
 
   Additional terminal states: CANCELLED, DISPUTED
 ```
@@ -188,6 +205,7 @@ All 18 tables are managed via `sequelize-cli` migrations in `backend/src/migrati
 | POST | `/auth/google` | Verify Google sign-in (`@gmail.com` required) |
 | POST | `/auth/otp/request` | Send phone OTP |
 | POST | `/auth/otp/verify` | Verify phone OTP |
+| PATCH | `/auth/password` | Change password for authenticated `FARMER` / `TECHNICIAN` |
 | POST | `/profiles/onboarding` | Select `FARMER` or `TECHNICIAN` and create profile |
 | GET/PATCH | `/farmer/profile` | Maintain farmer profile & crops |
 | GET/PATCH | `/technician/profile` | Maintain technician profile & availability |
@@ -198,6 +216,7 @@ All 18 tables are managed via `sequelize-cli` migrations in `backend/src/migrati
 | PATCH | `/admin/technicians/:id/status` | Approve / reject / suspend technician |
 | POST | `/diagnoses` | Create crop/animal diagnosis |
 | POST | `/diagnoses/:id/images` | Attach up to 5 PNG/JPEG images |
+| GET | `/ai/requests/:id/images/:imageId` | Stream private diagnosis/booking image inline (farmer/assigned tech/admin) |
 | POST | `/diagnoses/:id/analyze` | Run AI analysis (checking approved cache first) |
 | POST | `/analyses/:id/approve` | Farmer approves AI answer (persists to cache) |
 | GET | `/technicians` | Search approved technicians |
@@ -205,10 +224,20 @@ All 18 tables are managed via `sequelize-cli` migrations in `backend/src/migrati
 | POST | `/bookings` | Request scheduled booking |
 | PATCH | `/bookings/:id/accept` | Technician accepts (creates 20% advance request) |
 | PATCH | `/bookings/:id/reject` | Technician rejects |
-| POST | `/bookings/:id/payments` | Initiate advance or final payment attempt |
-| POST | `/payments/:id/callback` | Verified payment provider webhook/callback |
+| POST | `/bookings/:id/payments` | Submit Hop 1 payment screenshot (`AWAITING_ADMIN_REVIEW`) |
+| GET | `/payment-settings` | View single admin receiving account & commission % |
+| PUT | `/admin/payment-settings` | Update single admin receiving account / QR / commission % |
+| PATCH | `/admin/payments/:id/confirm` | Admin confirms Hop 1 receipt (locks chat on `FINAL`) |
+| PATCH | `/admin/payments/:id/reject` | Admin rejects Hop 1 proof with required reason |
+| POST | `/admin/payments/:id/payout` | Admin records Hop 2 payout transfer + screenshot |
+| GET | `/technician/payouts` | List technician's incoming & confirmed net payouts |
+| PATCH | `/technician/payouts/:id/confirm` | Technician confirms receipt (unlocks chat on `ADVANCE`) |
+| PATCH | `/technician/payouts/:id/dispute` | Technician disputes Hop 2 payout with required reason |
+| GET | `/payments/:id/screenshot` | Stream private Hop 1 payment screenshot |
+| GET | `/payouts/:id/screenshot` | Stream private Hop 2 payout screenshot |
 | GET | `/bookings/:id/chat` | Retrieve chat room & history |
 | POST | `/chat-rooms/:id/messages` | Send text or image message |
+| GET | `/chat-rooms/:bookingId/messages/:messageId/image` | Stream private chat image inline (participants only) |
 | PATCH | `/bookings/:id/complete` | Complete consultation & record outcome |
 | POST | `/bookings/:id/review` | Submit single 1–5 star review |
 | GET | `/notifications` | List user notifications |

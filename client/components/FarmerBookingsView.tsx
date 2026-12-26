@@ -10,6 +10,55 @@ function formatDate(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function describeHopStatus(
+  paymentStatus: string | null | undefined,
+  payoutStatus: string | null | undefined,
+  rejectionReason: string | null | undefined,
+  kind: "ADVANCE" | "FINAL"
+): { label: string; tone: string } | null {
+  if (!paymentStatus) return null;
+  if (paymentStatus === "ADMIN_REJECTED") {
+    return {
+      label: `${kind === "ADVANCE" ? "Advance" : "Final"} rejected${rejectionReason ? `: ${rejectionReason}` : ""}`,
+      tone: "border-red-200 bg-red-50 text-red-800",
+    };
+  }
+  if (paymentStatus === "AWAITING_ADMIN_REVIEW" || paymentStatus === "PENDING") {
+    return {
+      label: `${kind === "ADVANCE" ? "Advance" : "Final"} screenshot awaiting admin review`,
+      tone: "border-amber-200 bg-amber-50 text-amber-900",
+    };
+  }
+  if (paymentStatus === "ADMIN_CONFIRMED" || paymentStatus === "SUCCESS") {
+    if (payoutStatus === "TECH_CONFIRMED" || paymentStatus === "SUCCESS") {
+      return {
+        label:
+          kind === "ADVANCE"
+            ? "Advance verified by technician — chat unlocked"
+            : "Final settlement confirmed by technician",
+        tone: "border-emerald-200 bg-emerald-50 text-emerald-800",
+      };
+    }
+    if (payoutStatus === "SENT_AWAITING_TECH_CONFIRM") {
+      return {
+        label: `Admin transferred ${kind.toLowerCase()} — awaiting technician confirmation`,
+        tone: "border-sky-200 bg-sky-50 text-sky-900",
+      };
+    }
+    if (payoutStatus === "TECH_DISPUTED") {
+      return {
+        label: `Admin re-verifying ${kind.toLowerCase()} payout with technician`,
+        tone: "border-orange-200 bg-orange-50 text-orange-900",
+      };
+    }
+    return {
+      label: `Admin confirmed ${kind.toLowerCase()} — transfer to technician pending`,
+      tone: "border-sky-200 bg-sky-50 text-sky-900",
+    };
+  }
+  return null;
+}
+
 function getStatusMeta(b: BookingApiItem): {
   label: string;
   badgeClass: string;
@@ -17,13 +66,34 @@ function getStatusMeta(b: BookingApiItem): {
   switch (b.status) {
     case "PENDING_TECHNICIAN":
       return {
-        label: "Pending (Technician ko jawaf parkheko)",
+        label: "Pending technician approval",
         badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
       };
     case "ACCEPTED_AWAITING_ADVANCE":
+      if (b.advancePaymentStatus === "AWAITING_ADMIN_REVIEW") {
+        return {
+          label: "Advance awaiting admin review",
+          badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
+        };
+      }
+      if (b.advancePaymentStatus === "ADMIN_CONFIRMED") {
+        return {
+          label:
+            b.advancePayoutStatus === "SENT_AWAITING_TECH_CONFIRM"
+              ? "Awaiting technician confirmation"
+              : "Admin confirmed · transfer pending",
+          badgeClass: "border-sky-300 bg-sky-50 text-sky-800",
+        };
+      }
       return {
-        label: "Accepted, advance pending",
-        badgeClass: "border-orange-300 bg-orange-50 text-orange-800",
+        label:
+          b.advancePaymentStatus === "ADMIN_REJECTED"
+            ? "Advance rejected — retry"
+            : "Accepted · pay 20% advance",
+        badgeClass:
+          b.advancePaymentStatus === "ADMIN_REJECTED"
+            ? "border-red-200 bg-red-50 text-red-700"
+            : "border-orange-300 bg-orange-50 text-orange-800",
       };
     case "CONFIRMED":
     case "IN_PROGRESS":
@@ -32,15 +102,34 @@ function getStatusMeta(b: BookingApiItem): {
         badgeClass: "border-primary/30 bg-surface-tint text-primary",
       };
     case "COMPLETED":
-      return b.finalPaid
-        ? {
-            label: "Completed · Paid",
-            badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-800",
-          }
-        : {
-            label: "Completed / Final payment pending",
-            badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
-          };
+      if (b.finalPaid) {
+        return {
+          label: "Completed · Fully settled",
+          badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-800",
+        };
+      }
+      if (b.finalConfirmed) {
+        return {
+          label: "Final confirmed · payout in progress",
+          badgeClass: "border-sky-300 bg-sky-50 text-sky-800",
+        };
+      }
+      if (b.finalPaymentStatus === "AWAITING_ADMIN_REVIEW") {
+        return {
+          label: "Final awaiting admin review",
+          badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
+        };
+      }
+      return {
+        label:
+          b.finalPaymentStatus === "ADMIN_REJECTED"
+            ? "Final rejected — retry"
+            : "Completed · pay 80% final",
+        badgeClass:
+          b.finalPaymentStatus === "ADMIN_REJECTED"
+            ? "border-red-200 bg-red-50 text-red-700"
+            : "border-amber-300 bg-amber-50 text-amber-800",
+      };
     case "REJECTED":
     case "EXPIRED":
     case "CANCELLED":
@@ -87,7 +176,7 @@ export function FarmerBookingsView() {
             My Bookings
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Live bookings synced from Supabase Postgres.
+            Track bookings, screenshot verification, and technician payout confirmations.
           </p>
         </div>
 
@@ -138,6 +227,34 @@ export function FarmerBookingsView() {
               booking.status === "EXPIRED" ||
               booking.status === "CANCELLED";
 
+            const canPayAdvance =
+              booking.status === "ACCEPTED_AWAITING_ADVANCE" &&
+              booking.advancePaymentStatus !== "AWAITING_ADMIN_REVIEW" &&
+              booking.advancePaymentStatus !== "ADMIN_CONFIRMED" &&
+              booking.advancePaymentStatus !== "SUCCESS";
+
+            const canPayFinal =
+              booking.status === "COMPLETED" &&
+              !booking.finalConfirmed &&
+              booking.finalPaymentStatus !== "AWAITING_ADMIN_REVIEW";
+
+            const hopNote =
+              booking.status === "COMPLETED"
+                ? describeHopStatus(
+                    booking.finalPaymentStatus,
+                    booking.finalPayoutStatus,
+                    booking.finalRejectionReason,
+                    "FINAL"
+                  )
+                : booking.status === "ACCEPTED_AWAITING_ADVANCE"
+                  ? describeHopStatus(
+                      booking.advancePaymentStatus,
+                      booking.advancePayoutStatus,
+                      booking.advanceRejectionReason,
+                      "ADVANCE"
+                    )
+                  : null;
+
             return (
               <article
                 key={booking.id}
@@ -155,25 +272,45 @@ export function FarmerBookingsView() {
                       {booking.technicianSpecialization} ·{" "}
                       {booking.technicianDistrict} · Fee Rs{" "}
                       {booking.consultationFeeSnapshot}
+                      {booking.images.length > 0 && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <span className="font-semibold text-primary">
+                            {booking.images.length}{" "}
+                            {booking.images.length === 1 ? "photo" : "photos"} attached
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
 
                   <span
                     className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${meta.badgeClass}`}
                   >
-                    Status: {meta.label}
+                    {meta.label}
                   </span>
                 </div>
 
+                {hopNote && (
+                  <p
+                    className={`mt-3 rounded-2xl border px-3.5 py-2 text-xs font-medium ${hopNote.tone}`}
+                  >
+                    {hopNote.label}
+                  </p>
+                )}
+
                 <div className="mt-4 flex flex-wrap items-center gap-3">
-                  {booking.status === "ACCEPTED_AWAITING_ADVANCE" && (
+                  {canPayAdvance && (
                     <Link
                       href={`/dashboard/farmer/payment?bookingId=${encodeURIComponent(
                         booking.id
                       )}&type=advance`}
                       className="btn-agri btn-agri-primary px-6 py-2.5 text-xs font-semibold text-white"
                     >
-                      Pay 20% Advance (Rs {booking.advanceAmount})
+                      {booking.advancePaymentStatus === "ADMIN_REJECTED"
+                        ? `Retry 20% Advance (Rs ${booking.advanceAmount})`
+                        : `Pay 20% Advance (Rs ${booking.advanceAmount})`}
                     </Link>
                   )}
 
@@ -189,14 +326,27 @@ export function FarmerBookingsView() {
                     </Link>
                   )}
 
-                  {booking.status === "COMPLETED" && !booking.finalPaid && (
+                  {canPayFinal && (
                     <Link
                       href={`/dashboard/farmer/payment?bookingId=${encodeURIComponent(
                         booking.id
                       )}&type=final`}
                       className="btn-agri btn-agri-primary px-6 py-2.5 text-xs font-semibold text-white"
                     >
-                      Pay 80% Final (Rs {booking.finalAmount})
+                      {booking.finalPaymentStatus === "ADMIN_REJECTED"
+                        ? `Retry 80% Final (Rs ${booking.finalAmount})`
+                        : `Pay 80% Final (Rs ${booking.finalAmount})`}
+                    </Link>
+                  )}
+
+                  {booking.status === "COMPLETED" && booking.finalConfirmed && (
+                    <Link
+                      href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
+                        booking.technicianId
+                      )}`}
+                      className="btn-agri btn-agri-primary px-5 py-2 text-xs font-semibold text-white"
+                    >
+                      Rebook Technician
                     </Link>
                   )}
 

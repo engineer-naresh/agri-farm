@@ -17,11 +17,15 @@ A farmer SHALL be able to create an `ai_requests` record referencing a `crops` c
 - **THEN** the system rejects the request via validation and the FK constraint on `ai_requests.crop_id`
 
 ### Requirement: Validated Multi-Image Upload
-Each `ai_requests` record SHALL accept up to 5 images stored in a private Supabase Storage bucket and referenced in `ai_request_images` (`storage_bucket`, `storage_key`, `mime_type`, `size_bytes`). Static `url` columns are NOT stored; short-lived signed URLs are generated on demand. Only `image/png` and `image/jpeg` files validated by MIME type, file signature, and size (`> 0`) SHALL be accepted.
+Each `ai_requests` record SHALL accept up to 5 images stored with metadata in `ai_request_images` (`storage_bucket`, `storage_key`, `mime_type`, `size_bytes`). Static `url` columns are NOT stored. While Supabase Storage credentials are pending, uploaded file bytes are persisted in nullable `ai_request_images.file_data` (`BYTEA`) and streamed inline via `GET /api/v1/ai/requests/:id/images/:imageId` with `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff` (authorized only for the owning farmer, assigned technician via booking, or `ADMIN`). Only `image/png` and `image/jpeg` files validated by MIME type, file signature, and size (`> 0`) SHALL be accepted.
 
 #### Scenario: Upload up to five valid PNG/JPEG images
 - **WHEN** a farmer uploads 3 valid JPEG/PNG images to their AI request
-- **THEN** the server validates MIME type, file signature, and size, uploads them to private Supabase Storage, and persists 3 `ai_request_images` records
+- **THEN** the server validates MIME type, file signature, and size, stores the image bytes privately, and persists 3 `ai_request_images` records
+
+#### Scenario: Authorized user previews stored diagnosis image
+- **WHEN** the owning farmer, assigned technician for a booking linked to the `ai_request_id`, or an `ADMIN` requests `GET /api/v1/ai/requests/:id/images/:imageId`
+- **THEN** the server streams the validated image inline with private `no-store` headers and exposes `hasFile` metadata in detail/booking responses
 
 #### Scenario: Reject sixth image or invalid file type
 - **WHEN** a farmer attempts to attach a 6th image or a non-PNG/JPEG file (or spoofed extension)

@@ -1,10 +1,23 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ApiError, BookingApiItem, fetchMyBookings } from "@/lib/api";
+import {
+  ApiError,
+  BookingApiItem,
+  IncomingConfirmedPaymentApiItem,
+  TechnicianPayoutApiItem,
+  confirmTechnicianPayoutApi,
+  disputeTechnicianPayoutApi,
+  fetchMyBookings,
+  fetchTechnicianPayouts,
+  getPaymentScreenshotUrl,
+  getPayoutScreenshotUrl,
+} from "@/lib/api";
+import { ProtectedImage } from "@/components/ProtectedImage";
 
-type DashboardTab = "requests" | "history";
+type DashboardTab = "requests" | "payouts" | "history";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -33,17 +46,41 @@ export function TechnicianDashboardView({
 }: {
   defaultTab?: DashboardTab;
 }) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<DashboardTab>(defaultTab);
   const [bookings, setBookings] = useState<BookingApiItem[]>([]);
+  const [incomingPayments, setIncomingPayments] = useState<
+    IncomingConfirmedPaymentApiItem[]
+  >([]);
+  const [payouts, setPayouts] = useState<TechnicianPayoutApiItem[]>([]);
+  const [confirmedNetEarnings, setConfirmedNetEarnings] = useState(0);
+  const [pendingPayoutCount, setPendingPayoutCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [previewProof, setPreviewProof] = useState<{
+    title: string;
+    subtitle: string;
+    url: string;
+  } | null>(null);
+  const [disputeTarget, setDisputeTarget] = useState<TechnicianPayoutApiItem | null>(
+    null
+  );
+  const [disputeReason, setDisputeReason] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    fetchMyBookings()
-      .then((res) => {
+    Promise.all([fetchMyBookings(), fetchTechnicianPayouts()])
+      .then(([bookingsRes, payoutsRes]) => {
         if (!active) return;
-        setBookings(res.bookings);
+        setBookings(bookingsRes.bookings);
+        setIncomingPayments(payoutsRes.incomingConfirmedPayments ?? []);
+        setPayouts(payoutsRes.payouts);
+        setConfirmedNetEarnings(payoutsRes.confirmedNetEarnings);
+        setPendingPayoutCount(payoutsRes.pendingCount);
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -58,16 +95,54 @@ export function TechnicianDashboardView({
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadKey]);
+
+  async function handleConfirmPayout(payout: TechnicianPayoutApiItem) {
+    setError(null);
+    setFeedback(null);
+    setBusyId(payout.id);
+    try {
+      const res = await confirmTechnicianPayoutApi(payout.id);
+      setPreviewProof(null);
+      if (res.chatUnlocked) {
+        router.push(
+          `/dashboard/technician/chat?bookingId=${encodeURIComponent(payout.bookingId)}`
+        );
+        return;
+      }
+      setFeedback(`Confirmed Rs ${payout.amount} final net payout.`);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to confirm payout.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleSubmitDispute() {
+    if (!disputeTarget) return;
+    if (!disputeReason.trim()) {
+      setError("Please explain why the transfer could not be verified.");
+      return;
+    }
+    setError(null);
+    setFeedback(null);
+    setBusyId(disputeTarget.id);
+    try {
+      await disputeTechnicianPayoutApi(disputeTarget.id, disputeReason.trim());
+      setFeedback("Dispute reported to admin. Admin will re-check and re-transfer with updated proof.");
+      setDisputeTarget(null);
+      setDisputeReason("");
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to submit dispute.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   const newRequests = bookings.filter((b) => b.status === "PENDING_TECHNICIAN").length;
   const solved = bookings.filter((b) => b.status === "COMPLETED").length;
-  const earningsRs = bookings.reduce((sum, b) => {
-    let total = 0;
-    if (b.advancePaid) total += b.advanceAmount;
-    if (b.finalPaid) total += b.finalAmount;
-    return sum + total;
-  }, 0);
 
   const activeRows = bookings.filter(
     (b) =>
@@ -94,41 +169,234 @@ export function TechnicianDashboardView({
           <p className="mt-2 text-3xl font-extrabold text-foreground">{solved}</p>
         </div>
         <div className="rounded-3xl border border-border bg-surface-solid/90 p-5 shadow-xs">
-          <span className="text-xs font-semibold text-muted">Earnings (Rs)</span>
-          <p className="mt-2 text-3xl font-extrabold text-foreground">Rs {earningsRs}</p>
+          <span className="text-xs font-semibold text-muted">
+            Confirmed Net Earnings (Rs)
+          </span>
+          <p className="mt-2 text-3xl font-extrabold text-foreground">
+            Rs {confirmedNetEarnings}
+          </p>
         </div>
       </div>
 
       <div role="tablist" className="flex flex-wrap gap-3">
-        {(["requests", "history"] as const).map((tab) => (
+        {(
+          [
+            { key: "requests", label: "Requests" },
+            {
+              key: "payouts",
+              label:
+                pendingPayoutCount > 0
+                  ? `Payouts (${pendingPayoutCount})`
+                  : "Payouts",
+            },
+            { key: "history", label: "History" },
+          ] as const
+        ).map((tab) => (
           <button
-            key={tab}
+            key={tab.key}
             type="button"
             role="tab"
-            aria-selected={activeTab === tab}
-            onClick={() => setActiveTab(tab)}
+            aria-selected={activeTab === tab.key}
+            onClick={() => setActiveTab(tab.key)}
             className={`btn-agri px-7 py-2.5 text-sm font-semibold ${
-              activeTab === tab
+              activeTab === tab.key
                 ? "btn-agri-primary text-white"
                 : "btn-agri-outline border border-border bg-surface-solid text-foreground hover:bg-surface-tint hover:text-primary"
             }`}
           >
-            {tab === "requests" ? "Requests" : "History"}
+            {tab.label}
           </button>
         ))}
       </div>
 
+      {feedback && (
+        <p role="status" className="rounded-2xl border border-accent/35 bg-surface-tint px-4 py-3 text-xs font-medium text-primary">
+          {feedback}
+        </p>
+      )}
+
+      {error && !loading && (
+        <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
+          {error}
+        </p>
+      )}
+
       {loading ? (
         <div className="h-56 animate-pulse rounded-3xl bg-surface-tint" />
-      ) : error ? (
-        <div className="rounded-3xl border border-amber-300 bg-amber-50/80 p-8 text-center">
-          <p className="text-sm font-semibold text-foreground">{error}</p>
-          <Link
-            href="/login"
-            className="btn-agri btn-agri-primary mt-4 inline-flex px-6 py-2.5 text-sm font-semibold text-white"
-          >
-            Go to Login
-          </Link>
+      ) : activeTab === "payouts" ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-900">
+            Always verify the money actually arrived in your wallet or bank account before clicking <span className="font-bold">Confirm Received</span>. On <span className="font-bold">FINAL</span> payouts, the platform keeps 20% and transfers 80% to you.
+          </div>
+
+          {incomingPayments.length > 0 && (
+            <div className="space-y-3">
+              <h2 className="text-sm font-bold text-foreground">
+                Verified by Admin — Transfer Pending
+              </h2>
+              {incomingPayments.map((inc) => (
+                <article
+                  key={inc.paymentId}
+                  className="rounded-3xl border border-sky-200 bg-sky-50/55 p-4 text-xs shadow-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-foreground">
+                        Expected Rs {inc.technicianPayoutAmount}{" "}
+                        <span className="font-normal text-muted">
+                          · {inc.paymentType} from {inc.farmerName} ({inc.provider})
+                        </span>
+                      </p>
+                      <p className="text-muted">
+                        Admin confirmed farmer&apos;s payment screenshot and is preparing your payout transfer.
+                      </p>
+                    </div>
+                    {inc.hasScreenshot && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewProof({
+                            title: `Farmer Payment Screenshot · Rs ${inc.grossAmount}`,
+                            subtitle: `${inc.farmerName} · ${inc.paymentType} · Verified by Admin`,
+                            url: getPaymentScreenshotUrl(inc.paymentId),
+                          })
+                        }
+                        className="btn-agri btn-agri-outline border border-primary/30 bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary"
+                      >
+                        View Farmer Screenshot
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          {payouts.length === 0 && incomingPayments.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-border bg-surface-solid/90 px-6 py-12 text-center text-sm text-muted">
+              No payout transfers from admin yet.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {payouts.map((payout) => (
+                <article
+                  key={payout.id}
+                  className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-sm font-bold text-foreground">
+                        Rs {payout.amount}{" "}
+                        <span className="font-normal text-muted">
+                          · {payout.paymentType} payout from Admin ({payout.payoutMethod})
+                        </span>
+                      </p>
+                      <p className="text-xs text-muted">
+                        Farmer: {payout.farmerName} · Booking{" "}
+                        <span className="font-mono">{payout.bookingId.slice(0, 8)}</span>{" "}
+                        · {formatDate(payout.sentAt)}
+                      </p>
+                      {payout.paymentType === "FINAL" && (
+                        <p className="text-[11px] text-muted">
+                          Gross Rs {payout.grossAmount} &minus; {payout.commissionPercent}% admin fee (Rs {payout.adminCommissionAmount}) ={" "}
+                          <span className="font-semibold text-foreground">
+                            Net Rs {payout.amount}
+                          </span>
+                        </p>
+                      )}
+                      {payout.referenceId && (
+                        <p className="font-mono text-[11px] text-muted">
+                          Ref: {payout.referenceId}
+                        </p>
+                      )}
+                      {payout.disputeReason && payout.status === "TECH_DISPUTED" && (
+                        <p className="text-xs font-medium text-red-700">
+                          Dispute note: {payout.disputeReason}
+                        </p>
+                      )}
+                    </div>
+
+                    <span
+                      className={`inline-flex rounded-full border px-3 py-0.5 text-xs font-semibold ${
+                        payout.status === "TECH_CONFIRMED"
+                          ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                          : payout.status === "TECH_DISPUTED"
+                            ? "border-red-200 bg-red-50 text-red-700"
+                            : "border-amber-300 bg-amber-50 text-amber-800"
+                      }`}
+                    >
+                      {payout.status === "TECH_CONFIRMED"
+                        ? "Confirmed"
+                        : payout.status === "TECH_DISPUTED"
+                          ? "Disputed"
+                          : "Verify Receipt"}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                    {payout.paymentHasScreenshot && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewProof({
+                            title: `Farmer Payment Screenshot · Rs ${payout.grossAmount}`,
+                            subtitle: `${payout.farmerName} · ${payout.paymentType} · Verified by Admin`,
+                            url: getPaymentScreenshotUrl(payout.paymentId),
+                          })
+                        }
+                        className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-foreground hover:bg-surface-tint"
+                      >
+                        View Farmer Screenshot
+                      </button>
+                    )}
+                    {payout.hasScreenshot && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewProof({
+                            title: `Admin Transfer Proof · Rs ${payout.amount}`,
+                            subtitle: `${payout.payoutMethod} · ${payout.paymentType}`,
+                            url: getPayoutScreenshotUrl(payout.id),
+                          })
+                        }
+                        className="btn-agri btn-agri-outline border border-primary/30 bg-surface-tint px-4 py-1.5 text-xs font-semibold text-primary"
+                      >
+                        View Transfer Screenshot
+                      </button>
+                    )}
+
+                    {payout.status === "SENT_AWAITING_TECH_CONFIRM" && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyId === payout.id}
+                          onClick={() => handleConfirmPayout(payout)}
+                          className="btn-agri btn-agri-primary px-5 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
+                        >
+                          {busyId === payout.id
+                            ? "Confirming..."
+                            : payout.paymentType === "ADVANCE"
+                              ? "Confirm Received & Unlock Chat"
+                              : "Confirm Received"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === payout.id}
+                          onClick={() => {
+                            setDisputeTarget(payout);
+                            setDisputeReason("");
+                          }}
+                          className="btn-agri border border-red-200 bg-surface-solid px-4 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                        >
+                          Not Received
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="overflow-hidden rounded-3xl border border-border bg-surface-solid/90 shadow-xs">
@@ -158,7 +426,19 @@ export function TechnicianDashboardView({
                       <tr key={row.id} className="hover:bg-surface-tint/35">
                         <td className="px-5 py-4">
                           <p className="font-semibold text-foreground">{row.farmerName}</p>
-                          <p className="text-xs text-muted">{row.farmerDistrict}</p>
+                          <p className="text-xs text-muted">
+                            {row.farmerDistrict}
+                            {row.images.length > 0 && (
+                              <>
+                                {" "}
+                                ·{" "}
+                                <span className="font-semibold text-primary">
+                                  {row.images.length}{" "}
+                                  {row.images.length === 1 ? "photo" : "photos"}
+                                </span>
+                              </>
+                            )}
+                          </p>
                         </td>
                         <td className="whitespace-nowrap px-5 py-4 text-xs text-muted">
                           {formatDate(row.scheduledStartAt)}
@@ -195,6 +475,91 @@ export function TechnicianDashboardView({
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Screenshot Preview Modal */}
+      {previewProof && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPreviewProof(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/70 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-border bg-surface-solid shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <h2 className="text-sm font-bold text-foreground">
+                  {previewProof.title}
+                </h2>
+                <p className="text-xs text-muted">{previewProof.subtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewProof(null)}
+                className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+              >
+                Close
+              </button>
+            </div>
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-background/70 p-4">
+              <ProtectedImage
+                url={previewProof.url}
+                alt={previewProof.title}
+                hasFile={true}
+                className="max-h-[70vh] max-w-full rounded-2xl object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dispute Modal */}
+      {disputeTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDisputeTarget(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/70 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in w-full max-w-md space-y-4 rounded-3xl border border-border bg-surface-solid p-6 shadow-2xl"
+          >
+            <h2 className="text-base font-bold text-foreground">
+              Report Payout Not Received
+            </h2>
+            <p className="text-xs text-muted">
+              Tell the admin what went wrong for Rs {disputeTarget.amount} ({disputeTarget.paymentType}). They will re-verify and send updated proof.
+            </p>
+            <textarea
+              rows={3}
+              value={disputeReason}
+              onChange={(e) => setDisputeReason(e.target.value)}
+              placeholder="e.g. No deposit received in my eSewa wallet yet."
+              className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDisputeTarget(null)}
+                className="btn-agri btn-agri-outline border border-border px-4 py-2 text-xs font-semibold text-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyId === disputeTarget.id}
+                onClick={handleSubmitDispute}
+                className="btn-agri bg-red-600 px-5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                Submit Dispute
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

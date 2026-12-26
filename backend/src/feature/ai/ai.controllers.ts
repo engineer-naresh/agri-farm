@@ -6,6 +6,8 @@ import { env } from "../../shared/env.js";
 
 const VALID_SEVERITIES = new Set(["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"]);
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png"]);
 
 interface ParsedAiJson {
   severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "UNKNOWN";
@@ -286,13 +288,14 @@ export async function createAiRequest(
 
     for (const img of images) {
       const safeName = img.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+      const fileData = Buffer.from(img.base64, "base64");
       await sequelize.query(
         `
         INSERT INTO ai_request_images (
-          id, ai_request_id, storage_bucket, storage_key, mime_type, size_bytes, created_at
+          id, ai_request_id, storage_bucket, storage_key, mime_type, size_bytes, file_data, created_at
         )
         VALUES (
-          gen_random_uuid(), :requestId, 'ai-request-images', :storageKey, :mimeType, :sizeBytes, NOW()
+          gen_random_uuid(), :requestId, 'ai-request-images', :storageKey, :mimeType, :sizeBytes, :fileData, NOW()
         )
         `,
         {
@@ -300,7 +303,8 @@ export async function createAiRequest(
             requestId,
             storageKey: `${requestId}/${safeName}`,
             mimeType: img.mimeType,
-            sizeBytes: img.sizeBytes,
+            sizeBytes: fileData.length,
+            fileData,
           },
           transaction,
         }
@@ -514,9 +518,11 @@ export async function getAiRequestById(
       storage_key: string;
       mime_type: string;
       size_bytes: string;
+      has_file: boolean;
     }>(
       `
-      SELECT id, storage_bucket, storage_key, mime_type, size_bytes::text AS size_bytes
+      SELECT id, storage_bucket, storage_key, mime_type, size_bytes::text AS size_bytes,
+             (file_data IS NOT NULL) AS has_file
       FROM ai_request_images
       WHERE ai_request_id = :id
       ORDER BY created_at ASC
@@ -545,12 +551,104 @@ export async function getAiRequestById(
           bucket: img.storage_bucket,
           mimeType: img.mime_type,
           sizeBytes: Number(img.size_bytes),
+          hasFile: Boolean(img.has_file),
         })),
       },
     });
   } catch (error) {
     console.error("Get AI request error:", error);
     res.status(500).json({ message: "Failed to load AI diagnosis." });
+  }
+}
+
+export async function getAiRequestImageFile(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const userId = req.auth?.sub;
+  const role = req.auth?.role;
+  const requestId = typeof req.params.id === "string" ? req.params.id : "";
+  const imageId = typeof req.params.imageId === "string" ? req.params.imageId : "";
+
+  if (!userId || !role) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(requestId) || !UUID_REGEX.test(imageId)) {
+    res.status(400).json({ message: "Invalid request or image ID." });
+    return;
+  }
+
+  try {
+    const [aiReq] = await sequelize.query<{ id: string; farmer_id: string }>(
+      `SELECT id, farmer_id FROM ai_requests WHERE id = :requestId LIMIT 1`,
+      { replacements: { requestId }, type: QueryTypes.SELECT }
+    );
+    if (!aiReq) {
+      res.status(404).json({ message: "AI request not found." });
+      return;
+    }
+
+    let authorized = role === "ADMIN" || aiReq.farmer_id === userId;
+    if (!authorized && role === "TECHNICIAN") {
+      const [booking] = await sequelize.query<{ id: string }>(
+        `
+        SELECT id FROM bookings
+        WHERE ai_request_id = :requestId AND technician_id = :userId
+        LIMIT 1
+        `,
+        { replacements: { requestId, userId }, type: QueryTypes.SELECT }
+      );
+      authorized = Boolean(booking);
+    }
+
+    if (!authorized) {
+      res.status(403).json({ message: "Forbidden: you cannot access this image." });
+      return;
+    }
+
+    const [img] = await sequelize.query<{
+      storage_key: string;
+      mime_type: string | null;
+      file_data: Buffer | null;
+    }>(
+      `
+      SELECT storage_key, mime_type, file_data
+      FROM ai_request_images
+      WHERE id = :imageId AND ai_request_id = :requestId
+      LIMIT 1
+      `,
+      { replacements: { imageId, requestId }, type: QueryTypes.SELECT }
+    );
+
+    if (!img) {
+      res.status(404).json({ message: "Image not found." });
+      return;
+    }
+    if (!img.file_data) {
+      res.status(404).json({
+        message: "Image preview unavailable (submitted before image storage was enabled).",
+      });
+      return;
+    }
+
+    const mimeType =
+      img.mime_type && ALLOWED_IMAGE_MIME_TYPES.has(img.mime_type)
+        ? img.mime_type
+        : "application/octet-stream";
+    const safeName =
+      (img.storage_key.split("/").pop() ?? "photo")
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 120) || "photo";
+
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.status(200).send(img.file_data);
+  } catch (error) {
+    console.error("Get AI request image error:", error);
+    res.status(500).json({ message: "Failed to load image." });
   }
 }
 

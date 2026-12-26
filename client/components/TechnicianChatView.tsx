@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ChatComposer,
+  type ChatSendResult,
+  type PendingChatImage,
+} from "@/components/ChatComposer";
+import { ChatImageBubble } from "@/components/ChatImageBubble";
 import {
   ApiError,
   ChatMessageApiItem,
@@ -29,16 +35,18 @@ export function TechnicianChatView() {
     bookingIdParam
   );
   const [messages, setMessages] = useState<ChatMessageApiItem[]>([]);
-  const [draftText, setDraftText] = useState("");
   const [outcomeNote, setOutcomeNote] = useState("");
   const [loadingRooms, setLoadingRooms] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   const activeBookingId =
     selectedBookingId ?? bookingIdParam ?? rooms[0]?.bookingId ?? null;
   const activeRoom = rooms.find((r) => r.bookingId === activeBookingId) ?? null;
+  // Note: finalPaid from backend reflects FINAL ADMIN_CONFIRMED (or legacy SUCCESS)
+  const isChatDisabled = Boolean(activeRoom?.finalPaid);
 
   useEffect(() => {
     let active = true;
@@ -78,6 +86,13 @@ export function TechnicianChatView() {
         .then((res) => {
           if (!active) return;
           setMessages(res.messages);
+          setRooms((prev) =>
+            prev.map((r) =>
+              r.bookingId === activeBookingId
+                ? { ...r, finalPaid: Boolean(res.finalPaid) }
+                : r
+            )
+          );
         })
         .catch(() => {
           // Ignore transient poll failure
@@ -96,23 +111,67 @@ export function TechnicianChatView() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
-  async function handleSendText(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!activeBookingId) return;
-    setError(null);
-
-    const trimmed = draftText.trim();
-    if (!trimmed) return;
+  async function handleSend({
+    content,
+    images,
+  }: {
+    content: string;
+    images: PendingChatImage[];
+  }): Promise<ChatSendResult> {
+    if (!activeBookingId || isChatDisabled) {
+      return { ok: false, remainingImages: images };
+    }
+    setChatError(null);
 
     setSending(true);
     try {
-      const res = await sendBookingMessage(activeBookingId, trimmed);
-      setMessages((prev) => [...prev, res.message]);
-      setDraftText("");
+      if (images.length === 0) {
+        const res = await sendBookingMessage(activeBookingId, {
+          messageType: "TEXT",
+          content,
+        });
+        setMessages((prev) => [...prev, res.message]);
+        return { ok: true, remainingImages: [] };
+      }
+
+      for (let i = 0; i < images.length; i += 1) {
+        const img = images[i]!;
+        const isLast = i === images.length - 1;
+        try {
+          const res = await sendBookingMessage(activeBookingId, {
+            messageType: "IMAGE",
+            content: isLast ? content : "",
+            image: { name: img.name, dataUrl: img.dataUrl },
+          });
+          setMessages((prev) => [...prev, res.message]);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 403) {
+            setRooms((prev) =>
+              prev.map((r) =>
+                r.bookingId === activeBookingId ? { ...r, finalPaid: true } : r
+              )
+            );
+          }
+          setChatError(
+            err instanceof ApiError ? err.message : "Failed to send image."
+          );
+          return { ok: false, remainingImages: images.slice(i) };
+        }
+      }
+
+      return { ok: true, remainingImages: [] };
     } catch (err) {
-      setError(
+      if (err instanceof ApiError && err.status === 403) {
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.bookingId === activeBookingId ? { ...r, finalPaid: true } : r
+          )
+        );
+      }
+      setChatError(
         err instanceof ApiError ? err.message : "Failed to send message."
       );
+      return { ok: false, remainingImages: images };
     } finally {
       setSending(false);
     }
@@ -203,7 +262,9 @@ export function TechnicianChatView() {
                 type="button"
                 onClick={() => {
                   setSelectedBookingId(room.bookingId);
+                  setMessages([]);
                   setError(null);
+                  setChatError(null);
                   setStatusNote(null);
                 }}
                 className={`w-full rounded-2xl border p-3 text-left transition-all cursor-pointer active:scale-[0.98] ${
@@ -212,9 +273,16 @@ export function TechnicianChatView() {
                     : "border-border bg-surface-solid/80 hover:border-accent/60"
                 }`}
               >
-                <p className="truncate text-sm font-bold text-foreground">
-                  {room.farmerName}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-sm font-bold text-foreground">
+                    {room.farmerName}
+                  </p>
+                  {room.finalPaid && (
+                    <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      Closed
+                    </span>
+                  )}
+                </div>
                 <p className="mt-0.5 truncate text-xs text-muted">
                   {room.lastMessage ?? "Open conversation"}
                 </p>
@@ -236,8 +304,16 @@ export function TechnicianChatView() {
                   Synced live with Supabase Postgres
                 </p>
               </div>
-              <span className="inline-flex items-center rounded-full border border-primary/30 bg-surface-tint px-3 py-1 text-xs font-semibold text-primary">
-                {activeRoom.bookingStatus.replaceAll("_", " ")}
+              <span
+                className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${
+                  isChatDisabled
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                    : "border-primary/30 bg-surface-tint text-primary"
+                }`}
+              >
+                {isChatDisabled
+                  ? "PAID · CHAT CLOSED"
+                  : activeRoom.bookingStatus.replaceAll("_", " ")}
               </span>
             </div>
 
@@ -262,13 +338,24 @@ export function TechnicianChatView() {
                       className={`flex ${isTech ? "justify-end" : "justify-start"}`}
                     >
                       <div
-                        className={`animate-pop-in max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-xs ${
+                        className={`animate-pop-in max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-xs ${
                           isTech
                             ? "rounded-br-sm bg-gradient-to-br from-[#217344] to-primary text-white"
                             : "rounded-bl-sm border border-border bg-background text-foreground"
                         }`}
                       >
-                        <p>{msg.content}</p>
+                        {msg.messageType === "IMAGE" && activeBookingId && (
+                          <div className={msg.content ? "mb-2" : ""}>
+                            <ChatImageBubble
+                              bookingId={activeBookingId}
+                              messageId={msg.id}
+                              imageName={msg.imageName}
+                              hasImage={msg.hasImage !== false}
+                              isMine={isTech}
+                            />
+                          </div>
+                        )}
+                        {msg.content && <p className="whitespace-pre-wrap break-words">{msg.content}</p>}
                         <p
                           className={`mt-1 text-[10px] ${
                             isTech ? "text-emerald-100/80 text-right" : "text-muted"
@@ -284,26 +371,21 @@ export function TechnicianChatView() {
               <div ref={bottomRef} />
             </div>
 
-            <form
-              onSubmit={handleSendText}
-              className="flex items-center gap-2 border-t border-border bg-surface-solid p-3.5"
-            >
-              <input
-                type="text"
-                value={draftText}
-                onChange={(e) => setDraftText(e.target.value)}
-                placeholder="Write advice or reply..."
-                aria-label="Technician chat message"
-                className="min-w-0 flex-1 rounded-full border border-border bg-background/85 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/70 outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
-              />
-              <button
-                type="submit"
-                disabled={sending || !draftText.trim()}
-                className="btn-agri btn-agri-primary shrink-0 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
-              >
-                {sending ? "..." : "Send"}
-              </button>
-            </form>
+            {chatError && (
+              <p role="alert" className="mx-5 mb-2 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700">
+                {chatError}
+              </p>
+            )}
+
+            <ChatComposer
+              key={activeBookingId ?? "empty"}
+              disabled={isChatDisabled}
+              sending={sending}
+              placeholder="Write advice or reply..."
+              ariaLabel="Technician chat message"
+              onSend={handleSend}
+              onValidationError={setChatError}
+            />
           </section>
 
           <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs">

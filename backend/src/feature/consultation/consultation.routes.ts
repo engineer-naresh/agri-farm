@@ -5,10 +5,10 @@ import {
   completeBooking,
   createBooking,
   getBookingMessages,
+  getChatMessageImageFile,
   listApprovedTechnicians,
   listMyBookings,
   listMyChatRooms,
-  payBookingInstallment,
   postBookingMessage,
   rejectBooking,
 } from "./consultation.controller.js";
@@ -21,11 +21,15 @@ consultationRouter.post("/bookings", requireAuth, requireRole("FARMER"), createB
 consultationRouter.get("/bookings/my", requireAuth, listMyBookings);
 consultationRouter.patch("/bookings/:id/accept", requireAuth, requireRole("TECHNICIAN"), acceptBooking);
 consultationRouter.patch("/bookings/:id/reject", requireAuth, requireRole("TECHNICIAN"), rejectBooking);
-consultationRouter.patch("/bookings/:id/pay", requireAuth, requireRole("FARMER"), payBookingInstallment);
 consultationRouter.patch("/bookings/:id/complete", requireAuth, requireRole("TECHNICIAN"), completeBooking);
 
 consultationRouter.get("/chat-rooms", requireAuth, listMyChatRooms);
 consultationRouter.get("/chat-rooms/:bookingId/messages", requireAuth, getBookingMessages);
 consultationRouter.post("/chat-rooms/:bookingId/messages", requireAuth, postBookingMessage);
+consultationRouter.get(
+  "/chat-rooms/:bookingId/messages/:messageId/image",
+  requireAuth,
+  getChatMessageImageFile
+);
 
 export { consultationRouter };

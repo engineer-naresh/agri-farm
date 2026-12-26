@@ -4,11 +4,14 @@ import Link from "next/link";
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
   ApiError,
+  PaymentProviderType,
   fetchProtectedDocumentBlob,
   fetchTechnicianProfile,
   getTechnicianDocumentUrl,
+  getTechnicianPayoutQrUrl,
   submitTechnicianVerificationApi,
 } from "@/lib/api";
+import { PayoutAccountFields } from "@/components/PayoutAccountFields";
 import {
   NEPAL_PROVINCES,
   NEPAL_PROVINCES_DISTRICTS,
@@ -77,6 +80,15 @@ export function TechnicianVerificationView() {
   const [consultationFee, setConsultationFee] = useState("");
   const [province, setProvince] = useState("");
   const [district, setDistrict] = useState("");
+  const [payoutMethod, setPayoutMethod] = useState<PaymentProviderType | "">("");
+  const [payoutAccountName, setPayoutAccountName] = useState("");
+  const [payoutAccountNumber, setPayoutAccountNumber] = useState("");
+  const [payoutBankName, setPayoutBankName] = useState("");
+  const [hasExistingPayoutQr, setHasExistingPayoutQr] = useState(false);
+  const [pendingPayoutQr, setPendingPayoutQr] = useState<{
+    name: string;
+    dataUrl: string;
+  } | null>(null);
   const [documents, setDocuments] = useState<TechnicianDocumentItem[]>([]);
   const [status, setStatus] =
     useState<TechnicianVerificationStatus>("NOT_SUBMITTED");
@@ -108,6 +120,11 @@ export function TechnicianVerificationView() {
         );
         setProvince(profile.province);
         setDistrict(profile.district);
+        setPayoutMethod(profile.payoutMethod);
+        setPayoutAccountName(profile.payoutAccountName);
+        setPayoutAccountNumber(profile.payoutAccountNumber);
+        setPayoutBankName(profile.payoutBankName);
+        setHasExistingPayoutQr(profile.hasPayoutQr);
         setStatus(profile.verificationStatus);
         setReviewNote(profile.reviewNote);
         setDocuments(
@@ -271,6 +288,16 @@ export function TechnicianVerificationView() {
       setError("Please select your district.");
       return;
     }
+    if (!payoutMethod || !payoutAccountName.trim() || !payoutAccountNumber.trim()) {
+      setError(
+        "Please provide your receiving payout account details (method, account holder name, and account number/ID)."
+      );
+      return;
+    }
+    if (payoutMethod === "BANK_TRANSFER" && !payoutBankName.trim()) {
+      setError("Please enter your bank name for bank transfer payouts.");
+      return;
+    }
     if (documents.length === 0) {
       setError(
         "Please attach at least one private KYC verification document (license, certificate, or ID)."
@@ -295,6 +322,11 @@ export function TechnicianVerificationView() {
         consultationFee: fee,
         province,
         district,
+        payoutMethod,
+        payoutAccountName: payoutAccountName.trim(),
+        payoutAccountNumber: payoutAccountNumber.trim(),
+        payoutBankName: payoutBankName.trim() || undefined,
+        ...(pendingPayoutQr ? { payoutQr: pendingPayoutQr } : {}),
         documents: documents.map((d) => ({
           ...(d.dataUrl ? { dataUrl: d.dataUrl } : { id: d.id }),
           name: d.name,
@@ -309,6 +341,8 @@ export function TechnicianVerificationView() {
       );
       const refreshed = await fetchTechnicianProfile().catch(() => null);
       if (refreshed) {
+        setHasExistingPayoutQr(refreshed.profile.hasPayoutQr);
+        setPendingPayoutQr(null);
         setDocuments(
           refreshed.documents.map((d) => ({
             id: d.id,
@@ -551,6 +585,35 @@ export function TechnicianVerificationView() {
                 </div>
               </div>
             </div>
+
+            <PayoutAccountFields
+              idPrefix="kyc-payout"
+              payoutMethod={payoutMethod}
+              onMethodChange={(v) => {
+                setPayoutMethod(v);
+                setError(null);
+              }}
+              accountName={payoutAccountName}
+              onAccountNameChange={(v) => {
+                setPayoutAccountName(v);
+                setError(null);
+              }}
+              accountNumber={payoutAccountNumber}
+              onAccountNumberChange={(v) => {
+                setPayoutAccountNumber(v);
+                setError(null);
+              }}
+              bankName={payoutBankName}
+              onBankNameChange={(v) => {
+                setPayoutBankName(v);
+                setError(null);
+              }}
+              existingQrUrl={getTechnicianPayoutQrUrl()}
+              hasExistingQr={hasExistingPayoutQr}
+              pendingQr={pendingPayoutQr}
+              onPendingQrChange={setPendingPayoutQr}
+              onError={setError}
+            />
 
             <div className="rounded-3xl border-2 border-dashed border-primary/25 bg-surface-tint/40 px-5 py-8 text-center">
               <p className="text-sm font-semibold text-foreground">

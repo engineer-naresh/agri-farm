@@ -9,7 +9,9 @@ import {
   approveAiRequestApi,
   fetchAiRequestById,
   fetchMyAiRequests,
+  getAiRequestImageUrl,
 } from "@/lib/api";
+import { ProtectedImage } from "@/components/ProtectedImage";
 
 const SEVERITY_STYLES: Record<
   AiRequestApiItem["severity"],
@@ -47,6 +49,7 @@ export function FarmerAiResponseView() {
   const [error, setError] = useState<string | null>(null);
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
   const [actionTaken, setActionTaken] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -173,43 +176,103 @@ export function FarmerAiResponseView() {
         </Link>
       </div>
 
-      {photos.length > 0 && (
+      {photos.length > 0 && activePhoto && (
         <>
-          <div className="flex h-48 w-full flex-col items-center justify-center gap-2 rounded-3xl border border-border bg-surface-tint/60 text-sm font-semibold text-muted shadow-xs">
-            <svg
-              aria-hidden="true"
-              className="h-10 w-10 text-primary/45"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
+          <div className="relative overflow-hidden rounded-3xl border border-border bg-surface-solid/90 shadow-xs">
+            <button
+              type="button"
+              disabled={!activePhoto.hasFile}
+              onClick={() => activePhoto.hasFile && setZoomed(true)}
+              className={`group relative block w-full overflow-hidden ${activePhoto.hasFile ? "cursor-zoom-in" : "cursor-default"}`}
             >
-              <rect x="3" y="3" width="18" height="18" rx="3" />
-              <circle cx="8.5" cy="8.5" r="1.5" />
-              <path d="m21 15-5-5L5 21" />
-            </svg>
-            <span>{activePhoto?.name ?? `Photo ${safeIdx + 1}`}</span>
-            <span className="rounded-full bg-foreground/70 px-3 py-1 text-xs font-medium text-white">
-              Photo {safeIdx + 1} of {photos.length}
-            </span>
+              <ProtectedImage
+                key={activePhoto.id}
+                url={getAiRequestImageUrl(record.id, activePhoto.id)}
+                alt={activePhoto.name}
+                hasFile={activePhoto.hasFile}
+                className="h-72 w-full object-contain bg-surface-tint/40 sm:h-80"
+                fallbackText="Image preview unavailable — submitted before image storage was enabled."
+              />
+            </button>
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-foreground/65 to-transparent px-4 py-3 text-xs font-medium text-white">
+              <span className="truncate">{activePhoto.name}</span>
+              <span className="shrink-0 rounded-full bg-foreground/65 px-2.5 py-0.5">
+                Photo {safeIdx + 1} of {photos.length}
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-3">
-            {photos.map((photo, idx) => (
-              <button
-                key={photo.id}
-                type="button"
-                onClick={() => setSelectedPhotoIdx(idx)}
-                className={`rounded-2xl border-2 bg-surface-tint/50 px-4 py-2 text-xs font-semibold transition-all cursor-pointer ${
-                  idx === safeIdx
-                    ? "border-primary text-primary ring-2 ring-primary/25"
-                    : "border-border text-muted hover:border-accent"
-                }`}
+          {photos.length > 1 && (
+            <div className="flex flex-wrap gap-3">
+              {photos.map((photo, idx) => (
+                <button
+                  key={photo.id}
+                  type="button"
+                  onClick={() => setSelectedPhotoIdx(idx)}
+                  className={`relative h-20 w-20 overflow-hidden rounded-2xl border-2 bg-surface-tint/50 transition-all cursor-pointer ${
+                    idx === safeIdx
+                      ? "border-primary ring-2 ring-primary/25"
+                      : "border-border hover:border-accent"
+                  }`}
+                  aria-label={`View photo ${idx + 1}: ${photo.name}`}
+                >
+                  <ProtectedImage
+                    url={getAiRequestImageUrl(record.id, photo.id)}
+                    alt={photo.name}
+                    hasFile={photo.hasFile}
+                    className="h-full w-full object-cover"
+                    fallbackText="N/A"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {zoomed && activePhoto.hasFile && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Zoomed preview of ${activePhoto.name}`}
+              onClick={() => setZoomed(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/75 p-4 backdrop-blur-xs"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="animate-pop-in flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-border bg-surface-solid shadow-2xl"
               >
-                {photo.name}
-              </button>
-            ))}
-          </div>
+                <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+                  <p className="truncate text-sm font-bold text-foreground">
+                    {activePhoto.name}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={getAiRequestImageUrl(record.id, activePhoto.id)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint px-3.5 py-1.5 text-xs font-semibold text-primary"
+                    >
+                      Open Tab
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setZoomed(false)}
+                      className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-1 items-center justify-center overflow-auto bg-background/70 p-4">
+                  <ProtectedImage
+                    url={getAiRequestImageUrl(record.id, activePhoto.id)}
+                    alt={activePhoto.name}
+                    hasFile={activePhoto.hasFile}
+                    className="max-h-[72vh] max-w-full rounded-2xl object-contain"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 

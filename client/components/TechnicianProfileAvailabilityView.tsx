@@ -3,12 +3,15 @@
 import { FormEvent, useEffect, useState } from "react";
 import {
   ApiError,
+  PaymentProviderType,
   TechnicianSlotApiItem,
   fetchTechnicianAvailability,
   fetchTechnicianProfile,
+  getTechnicianPayoutQrUrl,
   saveTechnicianAvailabilityApi,
   updateTechnicianProfileApi,
 } from "@/lib/api";
+import { PayoutAccountFields } from "@/components/PayoutAccountFields";
 import {
   NEPAL_PROVINCES,
   NEPAL_PROVINCES_DISTRICTS,
@@ -25,6 +28,16 @@ export function TechnicianProfileAvailabilityView() {
   const [availabilityStatus, setAvailabilityStatus] = useState<
     "AVAILABLE" | "UNAVAILABLE"
   >("AVAILABLE");
+  const [payoutMethod, setPayoutMethod] = useState<PaymentProviderType | "">("");
+  const [payoutAccountName, setPayoutAccountName] = useState("");
+  const [payoutAccountNumber, setPayoutAccountNumber] = useState("");
+  const [payoutBankName, setPayoutBankName] = useState("");
+  const [hasExistingPayoutQr, setHasExistingPayoutQr] = useState(false);
+  const [pendingPayoutQr, setPendingPayoutQr] = useState<{
+    name: string;
+    dataUrl: string;
+  } | null>(null);
+  const [removePayoutQr, setRemovePayoutQr] = useState(false);
 
   const [slots, setSlots] = useState<TechnicianSlotApiItem[]>([]);
   const [newDay, setNewDay] = useState<Weekday>("Tuesday");
@@ -48,6 +61,11 @@ export function TechnicianProfileAvailabilityView() {
         setProvince(p.province);
         setDistrict(p.district);
         setAvailabilityStatus(p.availabilityStatus);
+        setPayoutMethod(p.payoutMethod);
+        setPayoutAccountName(p.payoutAccountName);
+        setPayoutAccountNumber(p.payoutAccountNumber);
+        setPayoutBankName(p.payoutBankName);
+        setHasExistingPayoutQr(p.hasPayoutQr);
         setSlots(availRes.slots);
       })
       .catch((err: unknown) => {
@@ -115,6 +133,17 @@ export function TechnicianProfileAvailabilityView() {
       return;
     }
 
+    if (!payoutMethod || !payoutAccountName.trim() || !payoutAccountNumber.trim()) {
+      setError(
+        "Payout method, account holder name, and account number/ID are required."
+      );
+      return;
+    }
+    if (payoutMethod === "BANK_TRANSFER" && !payoutBankName.trim()) {
+      setError("Bank name is required for bank transfer payouts.");
+      return;
+    }
+
     setSaving(true);
     try {
       await updateTechnicianProfileApi({
@@ -125,7 +154,21 @@ export function TechnicianProfileAvailabilityView() {
         province,
         district,
         availabilityStatus,
+        payoutMethod,
+        payoutAccountName: payoutAccountName.trim(),
+        payoutAccountNumber: payoutAccountNumber.trim(),
+        payoutBankName: payoutBankName.trim() || undefined,
+        ...(pendingPayoutQr ? { payoutQr: pendingPayoutQr } : {}),
+        ...(removePayoutQr && !pendingPayoutQr ? { removePayoutQr: true } : {}),
       });
+      if (pendingPayoutQr) {
+        setHasExistingPayoutQr(true);
+        setPendingPayoutQr(null);
+        setRemovePayoutQr(false);
+      } else if (removePayoutQr) {
+        setHasExistingPayoutQr(false);
+        setRemovePayoutQr(false);
+      }
       await saveTechnicianAvailabilityApi(
         slots.map((s) => ({
           dayOfWeek: s.dayOfWeek,
@@ -318,6 +361,39 @@ export function TechnicianProfileAvailabilityView() {
             </div>
           </div>
         </section>
+
+        <PayoutAccountFields
+          idPrefix="profile-payout"
+          payoutMethod={payoutMethod}
+          onMethodChange={(v) => {
+            setPayoutMethod(v);
+            setError(null);
+          }}
+          accountName={payoutAccountName}
+          onAccountNameChange={(v) => {
+            setPayoutAccountName(v);
+            setError(null);
+          }}
+          accountNumber={payoutAccountNumber}
+          onAccountNumberChange={(v) => {
+            setPayoutAccountNumber(v);
+            setError(null);
+          }}
+          bankName={payoutBankName}
+          onBankNameChange={(v) => {
+            setPayoutBankName(v);
+            setError(null);
+          }}
+          existingQrUrl={getTechnicianPayoutQrUrl()}
+          hasExistingQr={hasExistingPayoutQr && !removePayoutQr}
+          pendingQr={pendingPayoutQr}
+          onPendingQrChange={(val) => {
+            setPendingPayoutQr(val);
+            if (val) setRemovePayoutQr(false);
+          }}
+          onRemoveQr={() => setRemovePayoutQr(true)}
+          onError={setError}
+        />
 
         <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
           <h2 className="mb-4 text-base font-bold text-foreground">

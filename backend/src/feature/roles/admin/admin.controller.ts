@@ -1,7 +1,14 @@
+import crypto from "node:crypto";
 import type { Response } from "express";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../../config/index.js";
 import type { AuthenticatedRequest } from "../../../shared/auth.middleware.js";
+import {
+  VALID_PAYMENT_PROVIDERS,
+  sanitizeImageFilename,
+  streamPrivateImage,
+  validateImageDataUrl,
+} from "../../../shared/image-validation.js";
 
 const VALID_TECH_STATUSES = new Set([
   "PENDING",
@@ -37,7 +44,12 @@ export async function getAdminAnalytics(
       bookings: string;
       pending_verification: string;
       pending_qr: string;
+      pending_payment_reviews: string;
+      pending_payout_transfers: string;
+      disputed_payouts: string;
       amount_collected: string;
+      admin_commission_retained: string;
+      technician_payouts_confirmed: string;
     }>(
       `
       SELECT
@@ -45,8 +57,20 @@ export async function getAdminAnalytics(
         (SELECT COUNT(*) FROM users WHERE role = 'TECHNICIAN') AS technicians,
         (SELECT COUNT(*) FROM bookings) AS bookings,
         (SELECT COUNT(*) FROM technician_profiles WHERE verification_status = 'PENDING') AS pending_verification,
-        (SELECT COUNT(*) FROM payments WHERE provider = 'QR' AND status = 'PENDING') AS pending_qr,
-        (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'SUCCESS') AS amount_collected
+        (SELECT COUNT(*) FROM payments WHERE status IN ('PENDING', 'AWAITING_ADMIN_REVIEW')) AS pending_qr,
+        (SELECT COUNT(*) FROM payments WHERE status IN ('PENDING', 'AWAITING_ADMIN_REVIEW')) AS pending_payment_reviews,
+        (SELECT COUNT(*) FROM payments p
+          WHERE p.status = 'ADMIN_CONFIRMED'
+            AND NOT EXISTS (
+              SELECT 1 FROM payment_payouts pp
+              WHERE pp.payment_id = p.id
+                AND pp.status IN ('SENT_AWAITING_TECH_CONFIRM', 'TECH_CONFIRMED')
+            )
+        ) AS pending_payout_transfers,
+        (SELECT COUNT(*) FROM payment_payouts WHERE status = 'TECH_DISPUTED') AS disputed_payouts,
+        (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status IN ('ADMIN_CONFIRMED', 'SUCCESS')) AS amount_collected,
+        (SELECT COALESCE(SUM(admin_commission_amount), 0) FROM payments WHERE status IN ('ADMIN_CONFIRMED', 'SUCCESS')) AS admin_commission_retained,
+        (SELECT COALESCE(SUM(amount), 0) FROM payment_payouts WHERE status = 'TECH_CONFIRMED') AS technician_payouts_confirmed
       `,
       { type: QueryTypes.SELECT }
     );
@@ -102,7 +126,13 @@ export async function getAdminAnalytics(
         bookings: Number(countsRow?.bookings ?? 0),
         pendingVerification: Number(countsRow?.pending_verification ?? 0),
         pendingQr: Number(countsRow?.pending_qr ?? 0),
+        pendingPaymentReviews: Number(countsRow?.pending_payment_reviews ?? 0),
+        pendingPayoutTransfers: Number(countsRow?.pending_payout_transfers ?? 0),
+        disputedPayouts: Number(countsRow?.disputed_payouts ?? 0),
         amountCollected: Number(countsRow?.amount_collected ?? 0),
+        grossCollected: Number(countsRow?.amount_collected ?? 0),
+        adminCommissionRetained: Number(countsRow?.admin_commission_retained ?? 0),
+        technicianPayoutsConfirmed: Number(countsRow?.technician_payouts_confirmed ?? 0),
       },
       bookingsByStatus: bookingsByStatus.map((r) => ({
         status: r.status,
@@ -308,6 +338,49 @@ export async function getAdminTechnicianDocumentFile(
   } catch (error) {
     console.error("Admin get technician document error:", error);
     res.status(500).json({ message: "Failed to load verification document." });
+  }
+}
+
+export async function getAdminTechnicianPayoutQrFile(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const techId = getSingleParam(req.params.id);
+  if (!UUID_REGEX.test(techId)) {
+    res.status(400).json({ message: "Invalid technician ID." });
+    return;
+  }
+
+  try {
+    const [row] = await sequelize.query<{
+      payout_qr_storage_key: string | null;
+      payout_qr_mime_type: string | null;
+      payout_qr_file_data: Buffer | null;
+    }>(
+      `
+      SELECT payout_qr_storage_key, payout_qr_mime_type, payout_qr_file_data
+      FROM technician_profiles
+      WHERE user_id = :techId
+      LIMIT 1
+      `,
+      { replacements: { techId }, type: QueryTypes.SELECT }
+    );
+
+    if (!row?.payout_qr_file_data) {
+      res.status(404).json({ message: "No payout QR uploaded for this technician." });
+      return;
+    }
+
+    streamPrivateImage(
+      res,
+      row.payout_qr_file_data,
+      row.payout_qr_mime_type,
+      row.payout_qr_storage_key,
+      "technician-payout-qr.png"
+    );
+  } catch (error) {
+    console.error("Admin get technician payout QR error:", error);
+    res.status(500).json({ message: "Failed to load technician payout QR." });
   }
 }
 
@@ -742,12 +815,20 @@ export async function listAdminPayments(
     const replacements: Record<string, unknown> = { limit, offset };
 
     if (status && status !== "ALL") {
-      whereClauses.push("p.status = :status");
-      replacements.status = status;
+      if (status === "PENDING") {
+        whereClauses.push("p.status IN ('PENDING', 'AWAITING_ADMIN_REVIEW')");
+      } else if (status === "CONFIRMED") {
+        whereClauses.push("p.status IN ('ADMIN_CONFIRMED', 'SUCCESS')");
+      } else if (status === "REJECTED") {
+        whereClauses.push("p.status IN ('ADMIN_REJECTED', 'FAILED')");
+      } else {
+        whereClauses.push("p.status = :status");
+        replacements.status = status;
+      }
     }
     if (search) {
       whereClauses.push(
-        "(LOWER(f.name) LIKE :q OR LOWER(p.provider::text) LIKE :q OR LOWER(COALESCE(p.transaction_id, '')) LIKE :q OR p.id::text LIKE :q OR p.booking_id::text LIKE :q)"
+        "(LOWER(f.name) LIKE :q OR LOWER(t.name) LIKE :q OR LOWER(p.provider::text) LIKE :q OR LOWER(COALESCE(p.transaction_id, '')) LIKE :q OR p.id::text LIKE :q OR p.booking_id::text LIKE :q)"
       );
       replacements.q = `%${search}%`;
     }
@@ -760,6 +841,7 @@ export async function listAdminPayments(
       FROM payments p
       JOIN bookings b ON b.id = p.booking_id
       JOIN users f ON f.id = b.farmer_id
+      JOIN users t ON t.id = b.technician_id
       ${whereSql}
       `,
       { replacements, type: QueryTypes.SELECT }
@@ -769,31 +851,82 @@ export async function listAdminPayments(
       id: string;
       booking_id: string;
       farmer_name: string;
+      technician_id: string;
+      technician_name: string;
       payment_type: string;
       provider: string;
       amount: string;
+      commission_percent_snapshot: number;
+      admin_commission_amount: string;
+      technician_payout_amount: string;
       transaction_id: string | null;
       idempotency_key: string;
       status: string;
       failure_reason: string | null;
+      rejection_reason: string | null;
+      has_screenshot: boolean;
+      reviewed_at: Date | null;
       created_at: Date;
+      payout_method: string | null;
+      payout_account_name: string | null;
+      payout_account_number: string | null;
+      payout_bank_name: string | null;
+      has_payout_qr: boolean;
+      latest_payout_id: string | null;
+      latest_payout_status: string | null;
+      latest_payout_method: string | null;
+      latest_payout_ref: string | null;
+      latest_payout_has_screenshot: boolean | null;
+      latest_payout_sent_at: Date | null;
+      latest_payout_verified_at: Date | null;
+      latest_payout_dispute_reason: string | null;
     }>(
       `
       SELECT
         p.id,
         p.booking_id,
         f.name AS farmer_name,
+        b.technician_id,
+        t.name AS technician_name,
         p.payment_type::text AS payment_type,
         p.provider::text AS provider,
         p.amount::text AS amount,
+        p.commission_percent_snapshot,
+        p.admin_commission_amount::text AS admin_commission_amount,
+        p.technician_payout_amount::text AS technician_payout_amount,
         p.transaction_id,
         p.idempotency_key,
         p.status::text AS status,
         p.failure_reason,
-        p.created_at
+        p.rejection_reason,
+        (p.screenshot_file_data IS NOT NULL) AS has_screenshot,
+        p.reviewed_at,
+        p.created_at,
+        tp.payout_method::text AS payout_method,
+        tp.payout_account_name,
+        tp.payout_account_number,
+        tp.payout_bank_name,
+        (tp.payout_qr_file_data IS NOT NULL) AS has_payout_qr,
+        lp.id AS latest_payout_id,
+        lp.status::text AS latest_payout_status,
+        lp.payout_method::text AS latest_payout_method,
+        lp.reference_id AS latest_payout_ref,
+        (lp.screenshot_file_data IS NOT NULL) AS latest_payout_has_screenshot,
+        lp.sent_at AS latest_payout_sent_at,
+        lp.tech_verified_at AS latest_payout_verified_at,
+        lp.dispute_reason AS latest_payout_dispute_reason
       FROM payments p
       JOIN bookings b ON b.id = p.booking_id
       JOIN users f ON f.id = b.farmer_id
+      JOIN users t ON t.id = b.technician_id
+      LEFT JOIN technician_profiles tp ON tp.user_id = b.technician_id
+      LEFT JOIN LATERAL (
+        SELECT *
+        FROM payment_payouts pp
+        WHERE pp.payment_id = p.id
+        ORDER BY pp.created_at DESC
+        LIMIT 1
+      ) lp ON true
       ${whereSql}
       ORDER BY p.created_at DESC
       LIMIT :limit OFFSET :offset
@@ -809,18 +942,540 @@ export async function listAdminPayments(
         id: p.id,
         bookingId: p.booking_id,
         farmerName: p.farmer_name,
+        technicianId: p.technician_id,
+        technicianName: p.technician_name,
         paymentType: p.payment_type,
         provider: p.provider,
         amount: Number(p.amount),
+        commissionPercent: Number(p.commission_percent_snapshot),
+        adminCommissionAmount: Number(p.admin_commission_amount),
+        technicianPayoutAmount: Number(p.technician_payout_amount),
         referenceId: p.transaction_id ?? p.idempotency_key,
+        transactionId: p.transaction_id,
         status: p.status,
-        failureReason: p.failure_reason,
+        failureReason: p.rejection_reason ?? p.failure_reason,
+        hasScreenshot: Boolean(p.has_screenshot),
+        reviewedAt: p.reviewed_at,
         createdAt: p.created_at,
+        technicianPayoutAccount: {
+          method: p.payout_method,
+          accountName: p.payout_account_name,
+          accountNumber: p.payout_account_number,
+          bankName: p.payout_bank_name,
+          hasQr: Boolean(p.has_payout_qr),
+        },
+        latestPayout: p.latest_payout_id
+          ? {
+              id: p.latest_payout_id,
+              status: p.latest_payout_status,
+              payoutMethod: p.latest_payout_method,
+              referenceId: p.latest_payout_ref,
+              hasScreenshot: Boolean(p.latest_payout_has_screenshot),
+              sentAt: p.latest_payout_sent_at,
+              techVerifiedAt: p.latest_payout_verified_at,
+              disputeReason: p.latest_payout_dispute_reason,
+            }
+          : null,
       })),
     });
   } catch (error) {
     console.error("Admin list payments error:", error);
     res.status(500).json({ message: "Failed to load payments." });
+  }
+}
+
+export async function confirmAdminPayment(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.auth?.sub;
+  const paymentId = getSingleParam(req.params.id);
+
+  if (!adminId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(paymentId)) {
+    res.status(400).json({ message: "Invalid payment ID." });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [payment] = await sequelize.query<{
+      id: string;
+      booking_id: string;
+      payment_type: string;
+      provider: string;
+      status: string;
+      amount: string;
+      admin_commission_amount: string;
+      technician_payout_amount: string;
+      transaction_id: string | null;
+      farmer_id: string;
+      technician_id: string;
+    }>(
+      `
+      SELECT p.id, p.booking_id, p.payment_type::text AS payment_type, p.provider::text AS provider,
+             p.status::text AS status, p.amount::text AS amount,
+             p.admin_commission_amount::text AS admin_commission_amount,
+             p.technician_payout_amount::text AS technician_payout_amount,
+             p.transaction_id, b.farmer_id, b.technician_id
+      FROM payments p
+      JOIN bookings b ON b.id = p.booking_id
+      WHERE p.id = :paymentId
+      FOR UPDATE
+      `,
+      { replacements: { paymentId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!payment) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Payment not found." });
+      return;
+    }
+    if (payment.status !== "AWAITING_ADMIN_REVIEW" && payment.status !== "PENDING") {
+      await transaction.rollback();
+      res.status(400).json({ message: "Only payments awaiting review can be confirmed." });
+      return;
+    }
+
+    await sequelize.query(
+      `
+      UPDATE payments
+      SET status = 'ADMIN_CONFIRMED',
+          reviewed_by = :adminId,
+          reviewed_at = NOW(),
+          verified_at = NOW(),
+          rejection_reason = NULL,
+          updated_at = NOW()
+      WHERE id = :paymentId
+      `,
+      { replacements: { paymentId, adminId }, transaction }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, reason, metadata, created_at)
+      VALUES (gen_random_uuid(), :adminId, 'CONFIRM_PAYMENT', 'PAYMENT', :paymentId, 'Confirmed funds arrived in single admin account.', CAST(:metadata AS jsonb), NOW())
+      `,
+      {
+        replacements: {
+          adminId,
+          paymentId,
+          metadata: JSON.stringify({
+            targetName: `${payment.provider} Rs ${payment.amount} (${payment.payment_type})`,
+            bookingId: payment.booking_id,
+            referenceId: payment.transaction_id,
+            adminCommissionAmount: Number(payment.admin_commission_amount),
+            technicianPayoutAmount: Number(payment.technician_payout_amount),
+          }),
+        },
+        transaction,
+      }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO notifications (
+        id, user_id, type, title, body, channel, status, related_entity_type, related_entity_id, created_at
+      )
+      VALUES (
+        gen_random_uuid(), :farmerId, 'PAYMENT_ADMIN_CONFIRMED',
+        :title, :body, 'IN_APP', 'PENDING', 'BOOKING', :bookingId, NOW()
+      )
+      `,
+      {
+        replacements: {
+          farmerId: payment.farmer_id,
+          title: `${payment.payment_type === "ADVANCE" ? "Advance" : "Final"} payment confirmed by admin`,
+          body:
+            payment.payment_type === "ADVANCE"
+              ? `Admin confirmed Rs ${payment.amount}. Transfer to the technician is next; chat unlocks once the technician confirms receipt.`
+              : `Admin confirmed your final Rs ${payment.amount} payment. Consultation chat is now locked while final payout is transferred.`,
+          bookingId: payment.booking_id,
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(200).json({
+      id: paymentId,
+      status: "ADMIN_CONFIRMED",
+      paymentType: payment.payment_type,
+      bookingId: payment.booking_id,
+      chatLocked: payment.payment_type === "FINAL",
+    });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Confirm admin payment error:", error);
+    res.status(500).json({ message: "Failed to confirm payment." });
+  }
+}
+
+export async function rejectAdminPayment(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.auth?.sub;
+  const paymentId = getSingleParam(req.params.id);
+  const body = req.body as { reason?: unknown } | undefined;
+  const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+
+  if (!adminId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(paymentId)) {
+    res.status(400).json({ message: "Invalid payment ID." });
+    return;
+  }
+  if (!reason) {
+    res.status(400).json({ message: "A rejection reason is required." });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [payment] = await sequelize.query<{
+      id: string;
+      booking_id: string;
+      payment_type: string;
+      provider: string;
+      status: string;
+      amount: string;
+      farmer_id: string;
+    }>(
+      `
+      SELECT p.id, p.booking_id, p.payment_type::text AS payment_type, p.provider::text AS provider,
+             p.status::text AS status, p.amount::text AS amount, b.farmer_id
+      FROM payments p
+      JOIN bookings b ON b.id = p.booking_id
+      WHERE p.id = :paymentId
+      FOR UPDATE
+      `,
+      { replacements: { paymentId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!payment) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Payment not found." });
+      return;
+    }
+    if (payment.status !== "AWAITING_ADMIN_REVIEW" && payment.status !== "PENDING") {
+      await transaction.rollback();
+      res.status(400).json({ message: "Only payments awaiting review can be rejected." });
+      return;
+    }
+
+    await sequelize.query(
+      `
+      UPDATE payments
+      SET status = 'ADMIN_REJECTED',
+          reviewed_by = :adminId,
+          reviewed_at = NOW(),
+          rejection_reason = :reason,
+          failure_reason = :reason,
+          updated_at = NOW()
+      WHERE id = :paymentId
+      `,
+      { replacements: { paymentId, adminId, reason }, transaction }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, reason, metadata, created_at)
+      VALUES (gen_random_uuid(), :adminId, 'REJECT_PAYMENT', 'PAYMENT', :paymentId, :reason, CAST(:metadata AS jsonb), NOW())
+      `,
+      {
+        replacements: {
+          adminId,
+          paymentId,
+          reason,
+          metadata: JSON.stringify({
+            targetName: `${payment.provider} Rs ${payment.amount} (${payment.payment_type})`,
+            bookingId: payment.booking_id,
+          }),
+        },
+        transaction,
+      }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO notifications (
+        id, user_id, type, title, body, channel, status, related_entity_type, related_entity_id, created_at
+      )
+      VALUES (
+        gen_random_uuid(), :farmerId, 'PAYMENT_ADMIN_REJECTED',
+        'Payment screenshot rejected', :body, 'IN_APP', 'PENDING', 'BOOKING', :bookingId, NOW()
+      )
+      `,
+      {
+        replacements: {
+          farmerId: payment.farmer_id,
+          body: `Your ${payment.payment_type} payment proof (Rs ${payment.amount}) was rejected: ${reason}. Please submit a new screenshot.`,
+          bookingId: payment.booking_id,
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(200).json({ id: paymentId, status: "ADMIN_REJECTED", reason });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Reject admin payment error:", error);
+    res.status(500).json({ message: "Failed to reject payment." });
+  }
+}
+
+export async function sendAdminPayout(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const adminId = req.auth?.sub;
+  const paymentId = getSingleParam(req.params.id);
+
+  if (!adminId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(paymentId)) {
+    res.status(400).json({ message: "Invalid payment ID." });
+    return;
+  }
+
+  const body = req.body as
+    | {
+        payoutMethod?: unknown;
+        referenceId?: unknown;
+        recipientAccountName?: unknown;
+        recipientAccountNumber?: unknown;
+        recipientBankName?: unknown;
+        screenshot?: unknown;
+      }
+    | undefined;
+
+  const payoutMethod =
+    typeof body?.payoutMethod === "string"
+      ? body.payoutMethod.trim().toUpperCase()
+      : "";
+  const referenceId =
+    typeof body?.referenceId === "string" && body.referenceId.trim()
+      ? body.referenceId.trim().slice(0, 120)
+      : null;
+  const inputRecipientName =
+    typeof body?.recipientAccountName === "string"
+      ? body.recipientAccountName.trim().slice(0, 150)
+      : "";
+  const inputRecipientNumber =
+    typeof body?.recipientAccountNumber === "string"
+      ? body.recipientAccountNumber.trim().slice(0, 100)
+      : "";
+  const inputRecipientBank =
+    typeof body?.recipientBankName === "string"
+      ? body.recipientBankName.trim().slice(0, 150)
+      : "";
+
+  if (!VALID_PAYMENT_PROVIDERS.has(payoutMethod)) {
+    res.status(400).json({
+      message: "Payout method must be ESEWA, KHALTI, QR, or BANK_TRANSFER.",
+    });
+    return;
+  }
+
+  const rawShot =
+    typeof body?.screenshot === "object" && body.screenshot !== null
+      ? (body.screenshot as { name?: unknown; dataUrl?: unknown })
+      : null;
+  const validation = validateImageDataUrl(
+    typeof rawShot?.dataUrl === "string" ? rawShot.dataUrl : ""
+  );
+  if (!validation.ok) {
+    res.status(400).json({ message: validation.message });
+    return;
+  }
+  const parsedShot = { mimeType: validation.mimeType, buffer: validation.buffer };
+  const safeName = sanitizeImageFilename(
+    typeof rawShot?.name === "string" ? rawShot.name : "payout-proof.png",
+    "payout-proof.png"
+  );
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [payment] = await sequelize.query<{
+      id: string;
+      booking_id: string;
+      payment_type: string;
+      status: string;
+      technician_payout_amount: string;
+      admin_commission_amount: string;
+      technician_id: string;
+      tech_account_name: string | null;
+      tech_account_number: string | null;
+      tech_bank_name: string | null;
+    }>(
+      `
+      SELECT p.id, p.booking_id, p.payment_type::text AS payment_type,
+             p.status::text AS status,
+             p.technician_payout_amount::text AS technician_payout_amount,
+             p.admin_commission_amount::text AS admin_commission_amount,
+             b.technician_id,
+             tp.payout_account_name AS tech_account_name,
+             tp.payout_account_number AS tech_account_number,
+             tp.payout_bank_name AS tech_bank_name
+      FROM payments p
+      JOIN bookings b ON b.id = p.booking_id
+      LEFT JOIN technician_profiles tp ON tp.user_id = b.technician_id
+      WHERE p.id = :paymentId
+      FOR UPDATE OF p
+      `,
+      { replacements: { paymentId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!payment) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Payment not found." });
+      return;
+    }
+    if (payment.status !== "ADMIN_CONFIRMED" && payment.status !== "SUCCESS") {
+      await transaction.rollback();
+      res.status(400).json({
+        message: "Confirm Hop 1 payment receipt before sending payout to the technician.",
+      });
+      return;
+    }
+
+    const [activePayout] = await sequelize.query<{ status: string }>(
+      `
+      SELECT status::text AS status
+      FROM payment_payouts
+      WHERE payment_id = :paymentId
+        AND status IN ('SENT_AWAITING_TECH_CONFIRM', 'TECH_CONFIRMED')
+      LIMIT 1
+      `,
+      { replacements: { paymentId }, type: QueryTypes.SELECT, transaction }
+    );
+    if (activePayout) {
+      await transaction.rollback();
+      res.status(409).json({
+        message:
+          activePayout.status === "TECH_CONFIRMED"
+            ? "Technician has already confirmed receiving this payout."
+            : "A payout transfer is already awaiting technician confirmation.",
+      });
+      return;
+    }
+
+    const payoutAmount = Number(payment.technician_payout_amount);
+    const recipientAccountName =
+      inputRecipientName || payment.tech_account_name || null;
+    const recipientAccountNumber =
+      inputRecipientNumber || payment.tech_account_number || null;
+    const recipientBankName =
+      inputRecipientBank || payment.tech_bank_name || null;
+    const storageKey = `${paymentId}/${crypto.randomUUID()}_${safeName}`;
+
+    const [inserted] = await sequelize.query<{ id: string }>(
+      `
+      INSERT INTO payment_payouts (
+        id, payment_id, booking_id, technician_id, amount, currency,
+        payout_method, reference_id,
+        recipient_account_name, recipient_account_number, recipient_bank_name,
+        screenshot_bucket, screenshot_key, screenshot_mime_type, screenshot_size_bytes, screenshot_file_data,
+        status, sent_by, sent_at, created_at, updated_at
+      )
+      VALUES (
+        gen_random_uuid(), :paymentId, :bookingId, :technicianId, :amount, 'NPR',
+        :payoutMethod, :referenceId,
+        :recipientAccountName, :recipientAccountNumber, :recipientBankName,
+        'payout-screenshots', :storageKey, :mimeType, :sizeBytes, :fileData,
+        'SENT_AWAITING_TECH_CONFIRM', :adminId, NOW(), NOW(), NOW()
+      )
+      RETURNING id
+      `,
+      {
+        replacements: {
+          paymentId,
+          bookingId: payment.booking_id,
+          technicianId: payment.technician_id,
+          amount: payoutAmount,
+          payoutMethod,
+          referenceId,
+          recipientAccountName,
+          recipientAccountNumber,
+          recipientBankName,
+          storageKey,
+          mimeType: parsedShot.mimeType,
+          sizeBytes: parsedShot.buffer.length,
+          fileData: parsedShot.buffer,
+          adminId,
+        },
+        type: QueryTypes.SELECT,
+        transaction,
+      }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, reason, metadata, created_at)
+      VALUES (gen_random_uuid(), :adminId, 'SEND_PAYOUT', 'PAYOUT', :payoutId, 'Transferred funds to technician with screenshot proof.', CAST(:metadata AS jsonb), NOW())
+      `,
+      {
+        replacements: {
+          adminId,
+          payoutId: inserted?.id ?? null,
+          metadata: JSON.stringify({
+            targetName: `Payout Rs ${payoutAmount} (${payment.payment_type})`,
+            paymentId,
+            bookingId: payment.booking_id,
+            payoutMethod,
+            recipientAccountName,
+            recipientAccountNumber,
+            recipientBankName,
+            referenceId,
+            adminCommissionRetained: Number(payment.admin_commission_amount),
+          }),
+        },
+        transaction,
+      }
+    );
+
+    await sequelize.query(
+      `
+      INSERT INTO notifications (
+        id, user_id, type, title, body, channel, status, related_entity_type, related_entity_id, created_at
+      )
+      VALUES (
+        gen_random_uuid(), :technicianId, 'PAYOUT_SENT',
+        'Payout transferred — please verify', :body, 'IN_APP', 'PENDING', 'PAYOUT', :payoutId, NOW()
+      )
+      `,
+      {
+        replacements: {
+          technicianId: payment.technician_id,
+          body: `Admin sent Rs ${payoutAmount} (${payment.payment_type}) via ${payoutMethod}. Check your account and confirm receipt${payment.payment_type === "ADVANCE" ? " to unlock chat" : ""}.`,
+          payoutId: inserted?.id ?? null,
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(201).json({
+      id: inserted?.id,
+      paymentId,
+      bookingId: payment.booking_id,
+      amount: payoutAmount,
+      payoutMethod,
+      status: "SENT_AWAITING_TECH_CONFIRM",
+    });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Send admin payout error:", error);
+    res.status(500).json({ message: "Failed to record payout transfer." });
   }
 }
 
