@@ -15,6 +15,7 @@ import {
   savePendingDiagnosis,
   savePendingDiagnosisImages,
 } from "@/lib/auth";
+import { VoiceInputButton } from "@/components/VoiceInputButton";
 
 const MAX_IMAGES = 5;
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -380,12 +381,25 @@ export function HeroAiInput() {
 
         {/* Description */}
         <div>
-          <label
-            htmlFor="diagnosis-description"
-            className="mb-1.5 block text-xs font-semibold text-muted"
-          >
-            {t("descriptionLabel")}
-          </label>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label
+              htmlFor="diagnosis-description"
+              className="block text-xs font-semibold text-muted"
+            >
+              {t("descriptionLabel")}
+            </label>
+            <VoiceInputButton
+              mode="browser"
+              disabled={isRedirecting}
+              onTranscript={(text) => {
+                setDescription((prev) =>
+                  prev.trim() ? `${prev.trimEnd()} ${text}` : text
+                );
+                setError(null);
+              }}
+              onError={(msg) => setError(msg)}
+            />
+          </div>
           <textarea
             id="diagnosis-description"
             rows={3}

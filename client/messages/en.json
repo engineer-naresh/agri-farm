@@ -12,6 +12,9 @@
     "hide": "Hide",
     "or": "Or",
     "view": "View",
+    "delete": "Delete",
+    "deleting": "Deleting...",
+    "cancel": "Cancel",
     "loading": "Loading...",
     "goToLogin": "Go to Login",
     "continueWithGoogle": "Continue with Google",
@@ -308,6 +311,9 @@
     "yourReviewLabel": "Your review:",
     "bookAnother": "Book Another Technician",
     "loginError": "Please log in as a Farmer to view bookings.",
+    "deleteError": "Failed to delete booking.",
+    "deleteTitle": "Delete booking?",
+    "deleteDesc": "This will permanently delete this booking from the database along with its linked chat messages, reviews, and payment records.",
     "unreadMessages": "{count} unread messages",
     "status": {
       "pendingTechnician": "Pending technician approval",
@@ -371,6 +377,11 @@
     "colStatus": "Status",
     "colAction": "Action",
     "errLoad": "Failed to load history from database.",
+    "errDelete": "Failed to delete record.",
+    "deleteAiTitle": "Delete AI diagnosis?",
+    "deleteAiDesc": "This will permanently remove this diagnosis, its uploaded photos, and all follow-up AI messages from the database.",
+    "deleteBookingTitle": "Delete booking?",
+    "deleteBookingDesc": "This will permanently delete this booking from the database along with its linked chat messages, reviews, and payment records.",
     "paid": "Paid",
     "pending": "Pending",
     "advancePayment": "Advance (20%) · NPR {amount}",
@@ -498,6 +509,9 @@
     "farmerShotTitle": "Farmer Payment Screenshot · Rs {amount}",
     "transferShotTitle": "Admin Transfer Proof · Rs {amount}",
     "verifiedByAdmin": "Verified by Admin",
+    "deleteFailed": "Failed to delete booking.",
+    "deleteBookingTitle": "Delete booking?",
+    "deleteBookingDesc": "This will permanently delete this booking from the database along with its linked chat messages, reviews, and payment records.",
     "status": {
       "pending": "Pending",
       "awaitingAdvance": "Awaiting 20%",
@@ -566,7 +580,10 @@
     "completedBadge": "✓ Completed",
     "selectTitle": "Select a consultation",
     "selectDesc": "Choose a conversation from the Consultations list to read messages and reply.",
-    "unreadMessages": "{count} unread messages"
+    "unreadMessages": "{count} unread messages",
+    "deleteError": "Failed to delete chat conversation.",
+    "deleteTitle": "Delete chat conversation?",
+    "deleteDesc": "This will permanently delete this chat room and all its messages (including shared photos) from the database. The booking record itself will stay."
   },
   "techNotifications": {
     "title": "Notifications",
@@ -892,7 +909,10 @@
     "feedbackConfirmFinal": "Confirmed Rs {amount} final payment. Transfer Rs {payout} to {tech} (admin keeps Rs {fee}).",
     "feedbackConfirmAdvance": "Confirmed Rs {amount} advance payment. Next: transfer Rs {payout} to {tech} so they can confirm and unlock chat.",
     "feedbackReject": "Payment screenshot rejected. Farmer has been notified to retry.",
-    "feedbackPayoutSent": "Sent payout proof of Rs {amount} to {tech}. Waiting for technician confirmation."
+    "feedbackPayoutSent": "Sent payout proof of Rs {amount} to {tech}. Waiting for technician confirmation.",
+    "feedbackBookingDeleted": "Booking {id} permanently deleted.",
+    "deleteBookingTitle": "Delete booking?",
+    "deleteBookingDesc": "This will permanently delete this booking from the database along with its linked chat messages, reviews, and payment records."
   },
   "farmerAiResponse": {
     "badge": "AI Response",
@@ -903,6 +923,9 @@
     "goToDashboard": "Go to Dashboard",
     "errLoad": "Failed to load AI diagnosis.",
     "errApprove": "Failed to approve diagnosis.",
+    "errDelete": "Failed to delete AI diagnosis.",
+    "deleteTitle": "Delete AI diagnosis?",
+    "deleteDesc": "This will permanently remove this diagnosis, its uploaded photos, and all follow-up AI messages from the database.",
     "photoOf": "Photo {current} of {total}",
     "viewPhotoAria": "View photo {index}: {name}",
     "previewUnavailable": "Image preview unavailable — submitted before image storage was enabled.",
@@ -1063,7 +1086,10 @@
     "goToBookings": "Go to My Bookings",
     "errLogin": "Please log in as a Farmer to view live chats.",
     "errSendImage": "Failed to send image.",
-    "errSendMessage": "Failed to send message."
+    "errSendMessage": "Failed to send message.",
+    "deleteError": "Failed to delete chat conversation.",
+    "deleteTitle": "Delete chat conversation?",
+    "deleteDesc": "This will permanently delete this chat room and all its messages (including shared photos) from the database. The booking record itself will stay."
   },
   "chatComposer": {
     "errMaxImages": "You can attach up to {max} images at once.",
@@ -1155,5 +1181,26 @@
     "errMismatch": "New password and confirmation do not match.",
     "success": "Password updated successfully.",
     "errUpdate": "Failed to update password. Please try again."
+  },
+  "voiceInput": {
+    "start": "Speak",
+    "stop": "Stop",
+    "listening": "Listening",
+    "transcribing": "Transcribing...",
+    "startAria": "Start voice input",
+    "stopAria": "Stop voice recording",
+    "errPermissionDenied": "Microphone access was denied. Please allow microphone permission in your browser.",
+    "errNoMic": "No microphone found. Please connect a microphone and try again.",
+    "errNoSpeech": "No clear speech detected. Please speak closer to your microphone and try again.",
+    "errTooLarge": "Recording is too large. Please keep voice clips under 60 seconds.",
+    "errFailed": "Could not transcribe voice input. Please try again or type your message."
+  },
+  "readAloud": {
+    "listen": "Listen",
+    "stop": "Stop",
+    "loading": "Preparing...",
+    "listenAria": "Read AI answer aloud",
+    "stopAria": "Stop reading aloud",
+    "errFailed": "Could not play audio right now. Please try again."
   }
 }

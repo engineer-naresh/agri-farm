@@ -9,12 +9,16 @@ import {
   AiRequestApiItem,
   ApiError,
   approveAiRequestApi,
+  deleteAiRequestApi,
   fetchAiRequestById,
   fetchMyAiRequests,
   getAiRequestImageUrl,
   sendAiFollowUpMessageApi,
 } from "@/lib/api";
+import { ConfirmDeleteModal, TrashIcon } from "@/components/ConfirmDeleteModal";
 import { ProtectedImage } from "@/components/ProtectedImage";
+import { VoiceInputButton } from "@/components/VoiceInputButton";
+import { ReadAloudButton } from "@/components/ReadAloudButton";
 
 const SEVERITY_BADGES: Record<AiRequestApiItem["severity"], string> = {
   LOW: "border-emerald-300 bg-emerald-50 text-emerald-800",
@@ -26,6 +30,7 @@ const SEVERITY_BADGES: Record<AiRequestApiItem["severity"], string> = {
 
 export function FarmerAiResponseView() {
   const t = useTranslations("farmerAiResponse");
+  const tc = useTranslations("common");
   const tCrops = useTranslations("crops");
   const locale = useLocale();
   const router = useRouter();
@@ -39,12 +44,15 @@ export function FarmerAiResponseView() {
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
   const [actionTaken, setActionTaken] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [followUpMessages, setFollowUpMessages] = useState<AiChatMessageApiItem[]>([]);
   const [followUpInput, setFollowUpInput] = useState("");
   const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(null);
   const [isSendingFollowUp, setIsSendingFollowUp] = useState(false);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -167,6 +175,20 @@ export function FarmerAiResponseView() {
     }
   }
 
+  async function handleConfirmDelete() {
+    if (!record) return;
+    setDeleting(true);
+    try {
+      await deleteAiRequestApi(record.id);
+      setConfirmDeleteOpen(false);
+      router.push("/dashboard/farmer/history");
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : t("errDelete"));
+      setConfirmDeleteOpen(false);
+      setDeleting(false);
+    }
+  }
+
   function handleBookTechnician() {
     if (!record) return;
     router.push(
@@ -234,6 +256,13 @@ export function FarmerAiResponseView() {
     });
   }
 
+  const mainAnswerSpeechText = [
+    `${t("possibleProblem")} ${record.fields.possibleProblem}`,
+    `${t("observations")} ${record.fields.observations}`,
+    `${t("safeNextSteps")} ${record.fields.safeNextSteps}`,
+    `${t("missingInformation")} ${record.fields.missingInformation}`,
+  ].join("\n");
+
   const suggestionChips = [
     t("chatSuggestions.s1"),
     t("chatSuggestions.s2"),
@@ -251,12 +280,22 @@ export function FarmerAiResponseView() {
             {t("title")}
           </h1>
         </div>
-        <Link
-          href="/dashboard/farmer"
-          className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-2 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
-        >
-          {t("newDiagnosis")}
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteOpen(true)}
+            className="btn-agri inline-flex items-center gap-1.5 border border-red-200 bg-surface-solid px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+          >
+            <TrashIcon className="h-3.5 w-3.5" />
+            <span>{tc("delete")}</span>
+          </button>
+          <Link
+            href="/dashboard/farmer"
+            className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-2 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
+          >
+            {t("newDiagnosis")}
+          </Link>
+        </div>
       </div>
 
       {photos.length > 0 && activePhoto && (
@@ -393,12 +432,27 @@ export function FarmerAiResponseView() {
               {severityLabel}
             </span>
           </h2>
-          {record.status === "RESOLVED" && (
-            <span className="rounded-full border border-accent/35 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
-              {t("approvedBadge")}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <ReadAloudButton
+              text={mainAnswerSpeechText}
+              onError={(msg) => setAudioError(msg)}
+            />
+            {record.status === "RESOLVED" && (
+              <span className="rounded-full border border-accent/35 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
+                {t("approvedBadge")}
+              </span>
+            )}
+          </div>
         </div>
+
+        {audioError && (
+          <p
+            role="alert"
+            className="mb-4 animate-pop-in rounded-2xl border border-red-200 bg-red-50/95 px-4 py-2 text-xs font-medium text-red-700"
+          >
+            {audioError}
+          </p>
+        )}
 
         <dl className="space-y-3 text-sm leading-relaxed">
           <div>
@@ -487,9 +541,18 @@ export function FarmerAiResponseView() {
                         }`}
                       >
                         <span>{isFarmer ? t("chatFarmerLabel") : t("chatAiLabel")}</span>
-                        <span className="font-normal opacity-80">
-                          {formatTime(msg.createdAt)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          {!isFarmer && (
+                            <ReadAloudButton
+                              text={msg.content}
+                              compact
+                              onError={(err) => setFollowUpError(err)}
+                            />
+                          )}
+                          <span className="font-normal opacity-80">
+                            {formatTime(msg.createdAt)}
+                          </span>
+                        </div>
                       </div>
                       <p className="whitespace-pre-wrap break-words">{msg.content}</p>
                       {!isFarmer && (
@@ -564,26 +627,42 @@ export function FarmerAiResponseView() {
                 aria-label={t("chatTitle")}
                 className="w-full resize-none rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground placeholder:text-muted/70 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
               />
-              <button
-                type="submit"
-                disabled={isSendingFollowUp || !followUpInput.trim()}
-                className="btn-agri btn-agri-primary flex shrink-0 items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 sm:h-[68px]"
-              >
-                <span>{isSendingFollowUp ? t("chatSending") : t("chatSend")}</span>
-                <svg
-                  aria-hidden="true"
-                  className="h-4 w-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+              <div className="flex shrink-0 items-center gap-2 sm:flex-col sm:items-stretch">
+                <VoiceInputButton
+                  mode="gemini"
+                  compact
+                  disabled={isSendingFollowUp}
+                  className="flex-1 sm:h-[32px] sm:flex-none"
+                  onTranscript={(text) => {
+                    setFollowUpInput((prev) => {
+                      const next = prev.trim() ? `${prev.trimEnd()} ${text}` : text;
+                      return next.slice(0, 2000);
+                    });
+                    if (followUpError) setFollowUpError(null);
+                  }}
+                  onError={(msg) => setFollowUpError(msg)}
+                />
+                <button
+                  type="submit"
+                  disabled={isSendingFollowUp || !followUpInput.trim()}
+                  className="btn-agri btn-agri-primary flex flex-1 shrink-0 items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 sm:h-[32px] sm:flex-none"
                 >
-                  <path d="M22 2 11 13" />
-                  <path d="m22 2-7 20-4-9-9-4Z" />
-                </svg>
-              </button>
+                  <span>{isSendingFollowUp ? t("chatSending") : t("chatSend")}</span>
+                  <svg
+                    aria-hidden="true"
+                    className="h-4 w-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.25"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M22 2 11 13" />
+                    <path d="m22 2-7 20-4-9-9-4Z" />
+                  </svg>
+                </button>
+              </div>
             </div>
             <p className="text-[11px] text-muted">{t("chatHint")}</p>
           </form>
@@ -633,6 +712,18 @@ export function FarmerAiResponseView() {
           </svg>
         </button>
       </div>
+
+      <ConfirmDeleteModal
+        open={confirmDeleteOpen}
+        title={t("deleteTitle")}
+        description={t("deleteDesc")}
+        confirmLabel={tc("delete")}
+        cancelLabel={tc("cancel")}
+        deletingLabel={tc("deleting")}
+        busy={deleting}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

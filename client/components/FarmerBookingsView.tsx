@@ -9,9 +9,11 @@ import {
   CHATS_SYNC_EVENT,
   canFarmerPayAdvance,
   canFarmerPayFinal,
+  deleteBookingApi,
   fetchMyBookings,
   fetchMyChatRooms,
 } from "@/lib/api";
+import { ConfirmDeleteModal, TrashIcon } from "@/components/ConfirmDeleteModal";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -28,6 +30,8 @@ export function FarmerBookingsView() {
   >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<BookingApiItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   function describeHopStatus(
     paymentStatus: string | null | undefined,
@@ -214,6 +218,21 @@ export function FarmerBookingsView() {
       window.removeEventListener(CHATS_SYNC_EVENT, loadUnread);
     };
   }, []);
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteBookingApi(deleteTarget.id);
+      setBookings((prev) => prev.filter((b) => b.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("deleteError"));
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -430,6 +449,17 @@ export function FarmerBookingsView() {
                       {t("bookAnother")}
                     </Link>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(booking)}
+                    aria-label={tc("delete")}
+                    title={tc("delete")}
+                    className="btn-agri ml-auto inline-flex items-center gap-1.5 border border-red-200 bg-surface-solid px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    <TrashIcon className="h-3.5 w-3.5" />
+                    <span>{tc("delete")}</span>
+                  </button>
                 </div>
 
                 {booking.reviewed && booking.review?.comment && (
@@ -445,6 +475,18 @@ export function FarmerBookingsView() {
           })}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title={t("deleteTitle")}
+        description={t("deleteDesc")}
+        confirmLabel={tc("delete")}
+        cancelLabel={tc("cancel")}
+        deletingLabel={tc("deleting")}
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

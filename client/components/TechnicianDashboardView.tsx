@@ -11,6 +11,7 @@ import {
   IncomingConfirmedPaymentApiItem,
   TechnicianPayoutApiItem,
   confirmTechnicianPayoutApi,
+  deleteBookingApi,
   disputeTechnicianPayoutApi,
   fetchMyBookings,
   fetchMyChatRooms,
@@ -18,6 +19,7 @@ import {
   getPaymentScreenshotUrl,
   getPayoutScreenshotUrl,
 } from "@/lib/api";
+import { ConfirmDeleteModal, TrashIcon } from "@/components/ConfirmDeleteModal";
 import { ProtectedImage } from "@/components/ProtectedImage";
 
 type DashboardTab = "requests" | "payouts" | "history" | "reviews";
@@ -101,6 +103,8 @@ export function TechnicianDashboardView({
   );
   const [disputeReason, setDisputeReason] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<BookingApiItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -200,6 +204,24 @@ export function TechnicianDashboardView({
       setError(err instanceof ApiError ? err.message : t("disputeFailed"));
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function handleConfirmDeleteBooking() {
+    if (!deleteTarget) return;
+    setError(null);
+    setFeedback(null);
+    setDeleting(true);
+    try {
+      await deleteBookingApi(deleteTarget.id);
+      setBookings((prev) => prev.filter((b) => b.id !== deleteTarget.id));
+      setDeleteTarget(null);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("deleteFailed"));
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -676,35 +698,47 @@ export function TechnicianDashboardView({
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-5 py-4 text-right">
-                          {canChat ? (
-                            <Link
-                              href={`/dashboard/technician/chat?bookingId=${encodeURIComponent(row.id)}`}
-                              className="btn-agri btn-agri-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white"
+                          <div className="inline-flex items-center gap-2">
+                            {canChat ? (
+                              <Link
+                                href={`/dashboard/technician/chat?bookingId=${encodeURIComponent(row.id)}`}
+                                className="btn-agri btn-agri-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white"
+                              >
+                                {unreadCount > 0 && (
+                                  <span aria-hidden="true" className="relative flex h-2 w-2 shrink-0">
+                                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                                    <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                                  </span>
+                                )}
+                                <span>{t("openChat")}</span>
+                                {unreadCount > 0 && (
+                                  <span
+                                    aria-label={t("unreadMessages", { count: unreadCount })}
+                                    className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                                  >
+                                    {unreadCount}
+                                  </span>
+                                )}
+                              </Link>
+                            ) : (
+                              <Link
+                                href={`/dashboard/technician/requests/${encodeURIComponent(row.id)}`}
+                                className="btn-agri btn-agri-outline inline-flex border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
+                              >
+                                {tc("view")}
+                              </Link>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(row)}
+                              aria-label={tc("delete")}
+                              title={tc("delete")}
+                              className="btn-agri inline-flex items-center gap-1 border border-red-200 bg-surface-solid px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
                             >
-                              {unreadCount > 0 && (
-                                <span aria-hidden="true" className="relative flex h-2 w-2 shrink-0">
-                                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
-                                  <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
-                                </span>
-                              )}
-                              <span>{t("openChat")}</span>
-                              {unreadCount > 0 && (
-                                <span
-                                  aria-label={t("unreadMessages", { count: unreadCount })}
-                                  className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
-                                >
-                                  {unreadCount}
-                                </span>
-                              )}
-                            </Link>
-                          ) : (
-                            <Link
-                              href={`/dashboard/technician/requests/${encodeURIComponent(row.id)}`}
-                              className="btn-agri btn-agri-outline inline-flex border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
-                            >
-                              {tc("view")}
-                            </Link>
-                          )}
+                              <TrashIcon className="h-3.5 w-3.5" />
+                              <span>{tc("delete")}</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -803,6 +837,18 @@ export function TechnicianDashboardView({
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title={t("deleteBookingTitle")}
+        description={t("deleteBookingDesc")}
+        confirmLabel={tc("delete")}
+        cancelLabel={tc("cancel")}
+        deletingLabel={tc("deleting")}
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDeleteBooking}
+      />
     </div>
   );
 }

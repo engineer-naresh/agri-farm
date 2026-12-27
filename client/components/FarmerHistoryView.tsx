@@ -7,14 +7,19 @@ import {
   AiRequestApiItem,
   ApiError,
   BookingApiItem,
+  deleteAiRequestApi,
+  deleteBookingApi,
   fetchMyAiRequests,
   fetchMyBookings,
 } from "@/lib/api";
+import { ConfirmDeleteModal, TrashIcon } from "@/components/ConfirmDeleteModal";
 
 type HistoryTab = "ai" | "consultations" | "payments";
 
 interface HistoryRow {
   id: string;
+  entityId: string;
+  kind: "ai" | "booking" | "payment";
   date: string;
   crop: string;
   problem: string;
@@ -43,6 +48,8 @@ export function FarmerHistoryView() {
   const [bookings, setBookings] = useState<BookingApiItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<HistoryRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const tabs: Array<{ key: HistoryTab; label: string }> = [
     { key: "ai", label: t("tabAi") },
@@ -150,6 +157,8 @@ export function FarmerHistoryView() {
       const pill = statusPillForDiagnosis(d.status);
       return {
         id: d.id,
+        entityId: d.id,
+        kind: "ai",
         date: formatDate(d.approvedAt ?? d.createdAt),
         crop: tCrops.has(d.cropCode) ? tCrops(d.cropCode) : d.cropName,
         problem: d.description,
@@ -163,6 +172,8 @@ export function FarmerHistoryView() {
       const pill = statusPillForBooking(b.status);
       return {
         id: b.id,
+        entityId: b.id,
+        kind: "booking",
         date: formatDate(b.createdAt),
         crop: b.technicianSpecialization || t("tabConsultations"),
         problem: b.farmerNote || b.technicianName,
@@ -176,6 +187,8 @@ export function FarmerHistoryView() {
       const items: HistoryRow[] = [];
       items.push({
         id: `${b.id}-adv`,
+        entityId: b.id,
+        kind: "payment",
         date: formatDate(b.createdAt),
         crop: b.technicianName,
         problem: t("advancePayment", { amount: b.advanceAmount }),
@@ -188,6 +201,8 @@ export function FarmerHistoryView() {
       if (b.status === "COMPLETED" || b.finalPaid) {
         items.push({
           id: `${b.id}-fin`,
+          entityId: b.id,
+          kind: "payment",
           date: formatDate(b.createdAt),
           crop: b.technicianName,
           problem: t("finalPayment", { amount: b.finalAmount }),
@@ -200,6 +215,26 @@ export function FarmerHistoryView() {
       }
       return items;
     });
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      if (deleteTarget.kind === "ai") {
+        await deleteAiRequestApi(deleteTarget.entityId);
+        setDiagnoses((prev) => prev.filter((d) => d.id !== deleteTarget.entityId));
+      } else {
+        await deleteBookingApi(deleteTarget.entityId);
+        setBookings((prev) => prev.filter((b) => b.id !== deleteTarget.entityId));
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("errDelete"));
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
@@ -350,12 +385,26 @@ export function FarmerHistoryView() {
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-5 py-4 text-right">
-                      <Link
-                        href={row.actionHref}
-                        className="btn-agri btn-agri-outline inline-flex items-center border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:border-primary/40 hover:bg-surface-tint"
-                      >
-                        {tc("view")}
-                      </Link>
+                      <div className="inline-flex items-center gap-2">
+                        <Link
+                          href={row.actionHref}
+                          className="btn-agri btn-agri-outline inline-flex items-center border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:border-primary/40 hover:bg-surface-tint"
+                        >
+                          {tc("view")}
+                        </Link>
+                        {row.kind !== "payment" && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(row)}
+                            aria-label={tc("delete")}
+                            title={tc("delete")}
+                            className="btn-agri inline-flex items-center gap-1 border border-red-200 bg-surface-solid px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                          >
+                            <TrashIcon className="h-3.5 w-3.5" />
+                            <span>{tc("delete")}</span>
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -364,6 +413,26 @@ export function FarmerHistoryView() {
           </div>
         )}
       </div>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.kind === "ai"
+            ? t("deleteAiTitle")
+            : t("deleteBookingTitle")
+        }
+        description={
+          deleteTarget?.kind === "ai"
+            ? t("deleteAiDesc")
+            : t("deleteBookingDesc")
+        }
+        confirmLabel={tc("delete")}
+        cancelLabel={tc("cancel")}
+        deletingLabel={tc("deleting")}
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

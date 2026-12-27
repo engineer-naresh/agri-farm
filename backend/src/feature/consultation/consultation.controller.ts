@@ -1568,3 +1568,169 @@ export async function getChatMessageImageFile(
     res.status(500).json({ message: "Failed to load chat image." });
   }
 }
+
+export async function deleteChatRoom(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const userId = req.auth?.sub;
+  const role = req.auth?.role;
+  const bookingId = paramStr(req.params.bookingId);
+
+  if (!userId || !role) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(bookingId)) {
+    res.status(400).json({ message: "Invalid booking ID." });
+    return;
+  }
+
+  try {
+    const [room] = await sequelize.query<{
+      room_id: string;
+      farmer_id: string;
+      technician_id: string;
+    }>(
+      `
+      SELECT cr.id AS room_id, b.farmer_id, b.technician_id
+      FROM chat_rooms cr
+      JOIN bookings b ON b.id = cr.booking_id
+      WHERE b.id = :bookingId
+      LIMIT 1
+      `,
+      { replacements: { bookingId }, type: QueryTypes.SELECT }
+    );
+
+    if (!room) {
+      res.status(404).json({ message: "Chat room not found." });
+      return;
+    }
+
+    if (
+      role !== "ADMIN" &&
+      room.farmer_id !== userId &&
+      room.technician_id !== userId
+    ) {
+      res.status(403).json({ message: "Forbidden: you cannot delete this chat." });
+      return;
+    }
+
+    await sequelize.query(`DELETE FROM chat_rooms WHERE id = :roomId`, {
+      replacements: { roomId: room.room_id },
+    });
+
+    res.status(200).json({ bookingId, roomId: room.room_id, deleted: true });
+  } catch (error) {
+    console.error("Delete chat room error:", error);
+    res.status(500).json({ message: "Failed to delete chat conversation." });
+  }
+}
+
+export async function deleteBooking(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const userId = req.auth?.sub;
+  const role = req.auth?.role;
+  const bookingId = paramStr(req.params.id);
+
+  if (!userId || !role) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(bookingId)) {
+    res.status(400).json({ message: "Invalid booking ID." });
+    return;
+  }
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [booking] = await sequelize.query<{
+      id: string;
+      farmer_id: string;
+      technician_id: string;
+      status: string;
+    }>(
+      `
+      SELECT id, farmer_id, technician_id, status::text AS status
+      FROM bookings
+      WHERE id = :bookingId
+      FOR UPDATE
+      `,
+      { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!booking) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Booking not found." });
+      return;
+    }
+
+    if (
+      role !== "ADMIN" &&
+      booking.farmer_id !== userId &&
+      booking.technician_id !== userId
+    ) {
+      await transaction.rollback();
+      res.status(403).json({ message: "Forbidden: you cannot delete this booking." });
+      return;
+    }
+
+    await sequelize.query(
+      `
+      DELETE FROM notifications
+      WHERE related_entity_type = 'BOOKING' AND related_entity_id = :bookingId
+      `,
+      { replacements: { bookingId }, transaction }
+    );
+
+    await sequelize.query(
+      `
+      DELETE FROM payment_payouts
+      WHERE booking_id = :bookingId
+         OR payment_id IN (SELECT id FROM payments WHERE booking_id = :bookingId)
+      `,
+      { replacements: { bookingId }, transaction }
+    );
+
+    await sequelize.query(
+      `DELETE FROM payments WHERE booking_id = :bookingId`,
+      { replacements: { bookingId }, transaction }
+    );
+
+    // Cascades to chat_rooms, messages (including image_data), and reviews.
+    await sequelize.query(
+      `DELETE FROM bookings WHERE id = :bookingId`,
+      { replacements: { bookingId }, transaction }
+    );
+
+    if (role === "ADMIN") {
+      await sequelize.query(
+        `
+        INSERT INTO admin_action_logs (id, admin_id, action, entity_type, entity_id, metadata, created_at)
+        VALUES (gen_random_uuid(), :adminId, 'DELETE_BOOKING', 'BOOKING', :bookingId, CAST(:metadata AS jsonb), NOW())
+        `,
+        {
+          replacements: {
+            adminId: userId,
+            bookingId,
+            metadata: JSON.stringify({
+              previousStatus: booking.status,
+              farmerId: booking.farmer_id,
+              technicianId: booking.technician_id,
+            }),
+          },
+          transaction,
+        }
+      );
+    }
+
+    await transaction.commit();
+    res.status(200).json({ id: bookingId, deleted: true });
+  } catch (error) {
+    await transaction.rollback();
+    console.error("Delete booking error:", error);
+    res.status(500).json({ message: "Failed to delete booking." });
+  }
+}

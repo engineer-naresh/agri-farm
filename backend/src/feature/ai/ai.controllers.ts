@@ -6,8 +6,27 @@ import { env } from "../../shared/env.js";
 
 const VALID_SEVERITIES = new Set(["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"]);
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+const GEMINI_TTS_MODEL =
+  process.env.GEMINI_TTS_MODEL?.trim() || "gemini-3.8-flash-lite-tts";
+const GEMINI_TTS_VOICE = process.env.GEMINI_TTS_VOICE?.trim() || "Kore";
+const MAX_TTS_TEXT_LENGTH = 4000;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png"]);
+const ALLOWED_AUDIO_MIME_MAP = new Map<string, string>([
+  ["audio/webm", "audio/webm"],
+  ["audio/ogg", "audio/ogg"],
+  ["audio/mp4", "audio/mp4"],
+  ["audio/m4a", "audio/mp4"],
+  ["audio/x-m4a", "audio/mp4"],
+  ["audio/mpeg", "audio/mp3"],
+  ["audio/mp3", "audio/mp3"],
+  ["audio/wav", "audio/wav"],
+  ["audio/x-wav", "audio/wav"],
+  ["audio/wave", "audio/wav"],
+  ["audio/aac", "audio/aac"],
+  ["audio/flac", "audio/flac"],
+]);
+const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 const MAX_FOLLOW_UP_LENGTH = 2000;
 const MAX_FOLLOW_UP_HISTORY = 20;
 const MAX_FOLLOW_UP_INLINE_IMAGE_BYTES = 12 * 1024 * 1024;
@@ -75,6 +94,78 @@ function parseDataUrl(dataUrl: string): { mimeType: string; base64: string } | n
   const match = /^data:(image\/(?:jpeg|png));base64,(.+)$/.exec(dataUrl);
   if (!match || !match[1] || !match[2]) return null;
   return { mimeType: match[1], base64: match[2] };
+}
+
+function parseAudioDataUrl(dataUrl: string): { mimeType: string; base64: string } | null {
+  const match = /^data:(audio\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,(.+)$/i.exec(dataUrl.trim());
+  if (!match || !match[1] || !match[2]) return null;
+  const rawMime = match[1].toLowerCase();
+  const normalizedMime = ALLOWED_AUDIO_MIME_MAP.get(rawMime);
+  if (!normalizedMime) return null;
+  return { mimeType: normalizedMime, base64: match[2].replace(/\s+/g, "") };
+}
+
+async function callGeminiTranscribe(input: {
+  mimeType: string;
+  base64: string;
+  language: AiResponseLanguage;
+}): Promise<string> {
+  const instruction =
+    input.language === "ne"
+      ? [
+          "Transcribe the spoken audio accurately for an agricultural diagnosis app used by farmers in Nepal.",
+          "Write Nepali speech in natural Devanagari script. If a word is clearly spoken in English (such as a crop variety or product name), write it naturally as spoken.",
+          "Return ONLY the plain transcribed text with no quotes, labels, markdown, or extra commentary.",
+          "If there is no intelligible speech (only silence or background noise), return an empty response.",
+        ].join(" ")
+      : [
+          "Transcribe the spoken audio accurately for an agricultural diagnosis app used by farmers in Nepal.",
+          "Write English speech in clear English, and if the speaker speaks Nepali, transcribe it accurately in Devanagari script without translating.",
+          "Return ONLY the plain transcribed text with no quotes, labels, markdown, or extra commentary.",
+          "If there is no intelligible speech (only silence or background noise), return an empty response.",
+        ].join(" ");
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: instruction },
+            {
+              inlineData: {
+                mimeType: input.mimeType,
+                data: input.base64,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: 1024,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    if (res.status === 429) {
+      throw new GeminiRateLimitError(
+        `Gemini rate limit reached (429): ${errText.slice(0, 300)}`
+      );
+    }
+    throw new Error(`Gemini transcribe API error (${res.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const raw = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    }>;
+  };
+  return extractGeminiText(raw).trim();
 }
 
 function formatAnswerText(fields: ParsedAiJson): string {
@@ -1109,6 +1200,207 @@ export async function getAiRequestImageFile(
   }
 }
 
+export async function transcribeAiAudio(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const body = req.body as
+    | {
+        audioDataUrl?: unknown;
+        language?: unknown;
+      }
+    | undefined;
+
+  const audioDataUrl =
+    typeof body?.audioDataUrl === "string" ? body.audioDataUrl : "";
+  const language = normalizeLanguage(body?.language);
+
+  if (!audioDataUrl) {
+    res.status(400).json({ message: "Please provide a recorded audio clip." });
+    return;
+  }
+
+  const parsed = parseAudioDataUrl(audioDataUrl);
+  if (!parsed) {
+    res.status(400).json({
+      message: "Unsupported audio format. Please record using your microphone and try again.",
+    });
+    return;
+  }
+
+  const sizeBytes = Buffer.byteLength(parsed.base64, "base64");
+  if (sizeBytes <= 0 || sizeBytes > MAX_AUDIO_BYTES) {
+    res.status(400).json({
+      message: "Audio clip must be 5 MB or smaller (up to 60 seconds).",
+    });
+    return;
+  }
+
+  try {
+    const transcript = await callGeminiTranscribe({
+      mimeType: parsed.mimeType,
+      base64: parsed.base64,
+      language,
+    });
+
+    if (!transcript) {
+      res.status(422).json({
+        message: "No clear speech detected. Please speak closer to your microphone and try again.",
+      });
+      return;
+    }
+
+    res.status(200).json({ transcript });
+  } catch (error) {
+    console.error("Gemini transcribe error:", error);
+    if (error instanceof GeminiRateLimitError) {
+      res.status(429).json({
+        message: "Voice transcription rate limit reached. Please wait a moment and try again.",
+      });
+      return;
+    }
+    res.status(502).json({
+      message: "Failed to transcribe voice input. Please try again or type your message.",
+    });
+  }
+}
+
+function wrapPcmAsWav(pcmData: Buffer, sampleRate = 24000, channels = 1, bitsPerSample = 16): Buffer {
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcmData.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcmData.length, 40);
+  return Buffer.concat([header, pcmData]);
+}
+
+async function callGeminiSpeak(text: string): Promise<{
+  mimeType: string;
+  audioBase64: string;
+}> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: GEMINI_TTS_VOICE,
+            },
+          },
+        },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    if (res.status === 429) {
+      throw new GeminiRateLimitError(
+        `Gemini TTS rate limit reached (429): ${errText.slice(0, 300)}`
+      );
+    }
+    throw new Error(`Gemini TTS API error (${res.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const raw = (await res.json()) as {
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          inlineData?: { mimeType?: string; data?: string };
+        }>;
+      };
+    }>;
+  };
+  const inline = raw.candidates?.[0]?.content?.parts?.find(
+    (p) => typeof p.inlineData?.data === "string" && p.inlineData.data.length > 0
+  )?.inlineData;
+
+  if (!inline?.data) {
+    throw new Error("Gemini TTS returned no audio data.");
+  }
+
+  const rawMime = (inline.mimeType ?? "audio/wav").toLowerCase();
+  const baseMime = rawMime.split(";")[0]?.trim() || "audio/wav";
+  if (baseMime === "audio/l16" || baseMime === "audio/pcm") {
+    const rateMatch = /rate=(\d+)/i.exec(rawMime);
+    const sampleRate = rateMatch?.[1] ? Number.parseInt(rateMatch[1], 10) : 24000;
+    const pcmBuffer = Buffer.from(inline.data, "base64");
+    const wavBuffer = wrapPcmAsWav(pcmBuffer, sampleRate > 0 ? sampleRate : 24000);
+    return {
+      mimeType: "audio/wav",
+      audioBase64: wavBuffer.toString("base64"),
+    };
+  }
+
+  return {
+    mimeType: baseMime,
+    audioBase64: inline.data,
+  };
+}
+
+export async function speakAiText(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+
+  const body = req.body as { text?: unknown } | undefined;
+  const text = typeof body?.text === "string" ? body.text.trim() : "";
+
+  if (!text) {
+    res.status(400).json({ message: "No text provided to read aloud." });
+    return;
+  }
+  if (text.length > MAX_TTS_TEXT_LENGTH) {
+    res.status(400).json({
+      message: `Text is too long to read aloud (maximum ${MAX_TTS_TEXT_LENGTH} characters).`,
+    });
+    return;
+  }
+
+  try {
+    const audio = await callGeminiSpeak(text);
+    res.status(200).json(audio);
+  } catch (error) {
+    console.error("Gemini TTS error:", error);
+    if (error instanceof GeminiRateLimitError) {
+      res.status(429).json({
+        message: "Voice playback rate limit reached. Please wait a moment and try again.",
+      });
+      return;
+    }
+    res.status(502).json({
+      message: "Failed to generate speech audio.",
+    });
+  }
+}
+
 export async function approveAiRequest(
   req: AuthenticatedRequest,
   res: Response
@@ -1139,5 +1431,49 @@ export async function approveAiRequest(
   } catch (error) {
     console.error("Approve AI request error:", error);
     res.status(500).json({ message: "Failed to approve diagnosis." });
+  }
+}
+
+export async function deleteAiRequest(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const userId = req.auth?.sub;
+  const role = req.auth?.role;
+  const id = typeof req.params.id === "string" ? req.params.id : "";
+
+  if (!userId || !role) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(id)) {
+    res.status(400).json({ message: "Invalid AI diagnosis ID." });
+    return;
+  }
+
+  try {
+    const [existing] = await sequelize.query<{ id: string; farmer_id: string }>(
+      `SELECT id, farmer_id FROM ai_requests WHERE id = :id LIMIT 1`,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+
+    if (!existing) {
+      res.status(404).json({ message: "AI diagnosis request not found." });
+      return;
+    }
+
+    if (role !== "ADMIN" && existing.farmer_id !== userId) {
+      res.status(403).json({ message: "Forbidden: you cannot delete this diagnosis." });
+      return;
+    }
+
+    await sequelize.query(`DELETE FROM ai_requests WHERE id = :id`, {
+      replacements: { id },
+    });
+
+    res.status(200).json({ id, deleted: true });
+  } catch (error) {
+    console.error("Delete AI request error:", error);
+    res.status(500).json({ message: "Failed to delete AI diagnosis." });
   }
 }

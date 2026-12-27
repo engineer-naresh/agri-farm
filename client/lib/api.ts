@@ -783,6 +783,32 @@ export async function completeBookingApi(
   return res;
 }
 
+export async function deleteBookingApi(
+  id: string
+): Promise<{ id: string; deleted: boolean }> {
+  const res = await apiFetch<{ id: string; deleted: boolean }>(
+    `/api/v1/bookings/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+  notifyAdminDataUpdated();
+  notifyChatsUpdated();
+  return res;
+}
+
+export async function deleteChatRoomApi(
+  bookingId: string
+): Promise<{ bookingId: string; roomId: string; deleted: boolean }> {
+  const res = await apiFetch<{
+    bookingId: string;
+    roomId: string;
+    deleted: boolean;
+  }>(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}`, {
+    method: "DELETE",
+  });
+  notifyChatsUpdated();
+  return res;
+}
+
 export function getChatMessageImageUrl(
   bookingId: string,
   messageId: string
@@ -1114,6 +1140,25 @@ export function fetchCropCatalog(): Promise<{ crops: CropCatalogApiItem[] }> {
   return apiFetch("/api/v1/ai/crops");
 }
 
+export function transcribeAiAudioApi(payload: {
+  audioDataUrl: string;
+  language?: "ne" | "en";
+}): Promise<{ transcript: string }> {
+  return apiFetch("/api/v1/ai/transcribe", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function speakAiTextApi(payload: {
+  text: string;
+}): Promise<{ mimeType: string; audioBase64: string }> {
+  return apiFetch("/api/v1/ai/speak", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function createAiRequestApi(payload: {
   cropCode: string;
   description: string;
@@ -1162,5 +1207,13 @@ export function approveAiRequestApi(
 ): Promise<{ id: string; status: string }> {
   return apiFetch(`/api/v1/ai/requests/${encodeURIComponent(id)}/approve`, {
     method: "PATCH",
+  });
+}
+
+export function deleteAiRequestApi(
+  id: string
+): Promise<{ id: string; deleted: boolean }> {
+  return apiFetch(`/api/v1/ai/requests/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }

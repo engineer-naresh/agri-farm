@@ -14,11 +14,13 @@ import {
   ApiError,
   ChatMessageApiItem,
   ChatRoomApiItem,
+  deleteChatRoomApi,
   fetchBookingMessages,
   fetchMyChatRooms,
   notifyChatsUpdated,
   sendBookingMessage,
 } from "@/lib/api";
+import { ConfirmDeleteModal, TrashIcon } from "@/components/ConfirmDeleteModal";
 
 function formatTime(iso: string): string {
   const d = new Date(iso);
@@ -28,6 +30,7 @@ function formatTime(iso: string): string {
 
 export function FarmerChatsView() {
   const t = useTranslations("farmerChats");
+  const tc = useTranslations("common");
   const searchParams = useSearchParams();
   const bookingIdParam = searchParams.get("bookingId");
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -41,6 +44,8 @@ export function FarmerChatsView() {
   const [loadingRooms, setLoadingRooms] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ChatRoomApiItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const activeBookingId = selectedBookingId ?? bookingIdParam ?? null;
   const activeRoom = rooms.find((r) => r.bookingId === activeBookingId) ?? null;
@@ -186,6 +191,26 @@ export function FarmerChatsView() {
     }
   }
 
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      await deleteChatRoomApi(deleteTarget.bookingId);
+      setRooms((prev) => prev.filter((r) => r.bookingId !== deleteTarget.bookingId));
+      if (activeBookingId === deleteTarget.bookingId) {
+        setSelectedBookingId(null);
+        setMessages([]);
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("deleteError"));
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (loadingRooms) {
     return (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
@@ -233,15 +258,9 @@ export function FarmerChatsView() {
             const isSelected = room.bookingId === activeBookingId;
             const hasUnread = (room.unreadCount ?? 0) > 0;
             return (
-              <button
+              <div
                 key={room.roomId}
-                type="button"
-                onClick={() => {
-                  setSelectedBookingId(room.bookingId);
-                  setMessages([]);
-                  setError(null);
-                }}
-                className={`w-full rounded-2xl border p-3 text-left transition-all cursor-pointer active:scale-[0.98] ${
+                className={`group flex items-start gap-1 rounded-2xl border p-2.5 transition-all ${
                   isSelected
                     ? "border-primary bg-surface-tint shadow-xs"
                     : hasUnread
@@ -249,40 +268,59 @@ export function FarmerChatsView() {
                       : "border-border bg-surface-solid/80 hover:border-accent/60 hover:bg-surface-solid"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="truncate text-sm font-bold text-foreground">
-                    {room.technicianName}
-                  </p>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {room.finalPaid && (
-                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                        {t("paid")}
-                      </span>
-                    )}
-                    {hasUnread && (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden="true" className="relative flex h-2 w-2">
-                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
-                          <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
-                        </span>
-                        <span
-                          aria-label={t("unreadAria", { count: room.unreadCount ?? 0 })}
-                          className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
-                        >
-                          {room.unreadCount}
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <p
-                  className={`mt-0.5 truncate text-xs ${
-                    hasUnread ? "font-semibold text-foreground" : "text-muted"
-                  }`}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedBookingId(room.bookingId);
+                    setMessages([]);
+                    setError(null);
+                  }}
+                  className="min-w-0 flex-1 text-left cursor-pointer active:scale-[0.98]"
                 >
-                  {room.lastMessage ?? t("openConversation")}
-                </p>
-              </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate text-sm font-bold text-foreground">
+                      {room.technicianName}
+                    </p>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {room.finalPaid && (
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          {t("paid")}
+                        </span>
+                      )}
+                      {hasUnread && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span aria-hidden="true" className="relative flex h-2 w-2">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                          </span>
+                          <span
+                            aria-label={t("unreadAria", { count: room.unreadCount ?? 0 })}
+                            className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                          >
+                            {room.unreadCount}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p
+                    className={`mt-0.5 truncate text-xs ${
+                      hasUnread ? "font-semibold text-foreground" : "text-muted"
+                    }`}
+                  >
+                    {room.lastMessage ?? t("openConversation")}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(room)}
+                  aria-label={tc("delete")}
+                  title={tc("delete")}
+                  className="shrink-0 rounded-xl p-1.5 text-muted transition-colors hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                >
+                  <TrashIcon className="h-3.5 w-3.5" />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -343,6 +381,16 @@ export function FarmerChatsView() {
                   ? t("paidStatus")
                   : activeRoom.bookingStatus.replaceAll("_", " ")}
               </span>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(activeRoom)}
+                aria-label={tc("delete")}
+                title={tc("delete")}
+                className="btn-agri inline-flex items-center gap-1 border border-red-200 bg-surface-solid px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+                <span>{tc("delete")}</span>
+              </button>
             </div>
           </div>
 
@@ -426,6 +474,18 @@ export function FarmerChatsView() {
           </p>
         </section>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title={t("deleteTitle")}
+        description={t("deleteDesc")}
+        confirmLabel={tc("delete")}
+        cancelLabel={tc("cancel")}
+        deletingLabel={tc("deleting")}
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

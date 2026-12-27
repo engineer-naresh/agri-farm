@@ -10,6 +10,7 @@ import {
   ApiError,
   PaymentProviderType,
   confirmAdminPaymentApi,
+  deleteBookingApi,
   fetchAdminBookings,
   fetchAdminPayments,
   fetchAdminUsers,
@@ -21,6 +22,7 @@ import {
   sendAdminPayoutApi,
   toggleAdminUserActive,
 } from "@/lib/api";
+import { ConfirmDeleteModal, TrashIcon } from "@/components/ConfirmDeleteModal";
 import { PAYOUT_METHOD_OPTIONS } from "@/components/PayoutAccountFields";
 import { ProtectedImage } from "@/components/ProtectedImage";
 import { normalizeImageForUpload } from "@/lib/image";
@@ -36,6 +38,7 @@ function formatDate(iso: string): string {
 
 export function AdminRecordsView() {
   const t = useTranslations("adminRecords");
+  const tc = useTranslations("common");
   const tCrops = useTranslations("crops");
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -81,6 +84,9 @@ export function AdminRecordsView() {
     dataUrl: string;
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteBookingTarget, setDeleteBookingTarget] =
+    useState<AdminBookingApiItem | null>(null);
+  const [deletingBooking, setDeletingBooking] = useState(false);
   const payoutFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -174,6 +180,26 @@ export function AdminRecordsView() {
       setReloadKey((k) => k + 1);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("errAction"));
+    }
+  }
+
+  async function handleConfirmDeleteBooking() {
+    if (!deleteBookingTarget) return;
+    setError(null);
+    setFeedback(null);
+    setDeletingBooking(true);
+    try {
+      await deleteBookingApi(deleteBookingTarget.id);
+      setFeedback(
+        t("feedbackBookingDeleted", { id: deleteBookingTarget.id.slice(0, 8) })
+      );
+      setDeleteBookingTarget(null);
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("errAction"));
+      setDeleteBookingTarget(null);
+    } finally {
+      setDeletingBooking(false);
     }
   }
 
@@ -577,17 +603,27 @@ export function AdminRecordsView() {
                         )}
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                        {booking.status === "DISPUTED" ? (
+                        <div className="inline-flex items-center gap-2">
+                          {booking.status === "DISPUTED" && (
+                            <button
+                              type="button"
+                              onClick={() => handleResolveDispute(booking.id)}
+                              className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+                            >
+                              {t("resolve")}
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => handleResolveDispute(booking.id)}
-                            className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
+                            onClick={() => setDeleteBookingTarget(booking)}
+                            aria-label={tc("delete")}
+                            title={tc("delete")}
+                            className="btn-agri inline-flex items-center gap-1 border border-red-200 bg-surface-solid px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
                           >
-                            {t("resolve")}
+                            <TrashIcon className="h-3.5 w-3.5" />
+                            <span>{tc("delete")}</span>
                           </button>
-                        ) : (
-                          <span className="text-xs text-muted">&mdash;</span>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1094,6 +1130,18 @@ export function AdminRecordsView() {
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteBookingTarget)}
+        title={t("deleteBookingTitle")}
+        description={t("deleteBookingDesc")}
+        confirmLabel={tc("delete")}
+        cancelLabel={tc("cancel")}
+        deletingLabel={tc("deleting")}
+        busy={deletingBooking}
+        onCancel={() => setDeleteBookingTarget(null)}
+        onConfirm={handleConfirmDeleteBooking}
+      />
     </div>
   );
 }
