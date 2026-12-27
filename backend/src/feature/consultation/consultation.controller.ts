@@ -441,6 +441,7 @@ export async function listMyBookings(
     const rows = await sequelize.query<{
       id: string;
       ai_request_id: string | null;
+      crop_code: string | null;
       crop_name: string | null;
       ai_description: string | null;
       farmer_id: string;
@@ -473,6 +474,7 @@ export async function listMyBookings(
       SELECT
         b.id,
         b.ai_request_id,
+        c.code AS crop_code,
         c.name AS crop_name,
         ar.description AS ai_description,
         b.farmer_id,
@@ -591,6 +593,7 @@ export async function listMyBookings(
       bookings: rows.map((r) => ({
         id: r.id,
         aiRequestId: r.ai_request_id,
+        cropCode: r.crop_code,
         cropName: r.crop_name,
         aiDescription: r.ai_description,
         farmerId: r.farmer_id,

@@ -197,6 +197,7 @@ export interface AdminBookingApiItem {
   id: string;
   farmerName: string;
   technicianName: string;
+  cropCode?: string | null;
   crop: string;
   scheduledDate: string;
   totalFee: number;
@@ -570,6 +571,7 @@ export interface AttachedImageApiItem {
 export interface BookingApiItem {
   id: string;
   aiRequestId: string | null;
+  cropCode?: string | null;
   cropName: string | null;
   aiDescription: string | null;
   farmerId: string;
@@ -1053,6 +1055,13 @@ export interface AiDiagnosisFields {
   missingInformation: string;
 }
 
+export interface AiChatMessageApiItem {
+  id: string;
+  sender: "FARMER" | "AI";
+  content: string;
+  createdAt: string;
+}
+
 export interface AiRequestApiItem {
   id: string;
   cropCode: string;
@@ -1076,6 +1085,9 @@ export interface AiRequestApiItem {
     sizeBytes: number;
     hasFile: boolean;
   }>;
+  messages?: AiChatMessageApiItem[];
+  maxFollowUpMessages?: number;
+  remainingFollowUps?: number;
 }
 
 export function fetchCropCatalog(): Promise<{ crops: CropCatalogApiItem[] }> {
@@ -1108,6 +1120,21 @@ export function fetchAiRequestById(
   id: string
 ): Promise<{ request: AiRequestApiItem }> {
   return apiFetch(`/api/v1/ai/requests/${encodeURIComponent(id)}`);
+}
+
+export function sendAiFollowUpMessageApi(
+  id: string,
+  payload: { message: string; language?: "ne" | "en" }
+): Promise<{
+  userMessage: AiChatMessageApiItem;
+  assistantMessage: AiChatMessageApiItem;
+  maxFollowUpMessages?: number;
+  remainingFollowUps?: number;
+}> {
+  return apiFetch(`/api/v1/ai/requests/${encodeURIComponent(id)}/messages`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function approveAiRequestApi(

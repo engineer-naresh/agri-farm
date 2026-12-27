@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
   ApiError,
@@ -22,6 +23,8 @@ const MAX_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export function FarmerProfileForm() {
   const router = useRouter();
+  const t = useTranslations("farmerProfile");
+  const tCrops = useTranslations("crops");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [fullName, setFullName] = useState("");
@@ -60,7 +63,7 @@ export function FarmerProfileForm() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "Failed to load profile from database."
+            : t("errLoad")
         );
       })
       .finally(() => {
@@ -69,7 +72,7 @@ export function FarmerProfileForm() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   const availableDistricts = province
     ? (NEPAL_PROVINCES_DISTRICTS[province] ?? [])
@@ -82,12 +85,12 @@ export function FarmerProfileForm() {
     setError(null);
 
     if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      setError("Profile photo must be a PNG or JPEG image.");
+      setError(t("errPhotoType"));
       event.target.value = "";
       return;
     }
     if (file.size > MAX_PHOTO_BYTES) {
-      setError("Profile photo must be smaller than 5 MB.");
+      setError(t("errPhotoSize"));
       event.target.value = "";
       return;
     }
@@ -126,26 +129,26 @@ export function FarmerProfileForm() {
 
     const trimmedName = fullName.trim();
     if (!trimmedName) {
-      setError("Please enter your full name.");
+      setError(t("errFullName"));
       return;
     }
     const compactPhone = phone.replace(/\s+/g, "");
     if (!NEPAL_PHONE_REGEX.test(compactPhone)) {
-      setError("Enter a valid Nepal phone number (+977-XXXXXXXXXX).");
+      setError(t("errPhone"));
       return;
     }
     if (!province) {
-      setError("Please select your province.");
+      setError(t("errProvince"));
       return;
     }
     if (!district) {
-      setError("Please select your district.");
+      setError(t("errDistrict"));
       return;
     }
     if (farmSize.trim()) {
       const parsedSize = Number(farmSize);
       if (Number.isNaN(parsedSize) || parsedSize < 0) {
-        setError("Farm size must be a valid non-negative number.");
+        setError(t("errFarmSize"));
         return;
       }
     }
@@ -165,14 +168,14 @@ export function FarmerProfileForm() {
 
       if (result.missingCropCodes.length > 0) {
         setWarning(
-          `Saved profile, but these crops are not in the database catalog yet: ${result.missingCropCodes.join(", ")}.`
+          t("errMissingCrops", { codes: result.missingCropCodes.join(", ") })
         );
         return;
       }
       router.push("/dashboard/farmer");
     } catch (err: unknown) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to save profile."
+        err instanceof ApiError ? err.message : t("errSave")
       );
     } finally {
       setIsSaving(false);
@@ -200,10 +203,10 @@ export function FarmerProfileForm() {
     <div>
       <div className="mb-6">
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          My Profile
+          {t("title")}
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Keep your location and crops updated so AI guidance and technicians fit your farm.
+          {t("subtitle")}
         </p>
       </div>
 
@@ -213,7 +216,7 @@ export function FarmerProfileForm() {
             {photoDataUrl ? (
               <Image
                 src={photoDataUrl}
-                alt="Farmer profile photo"
+                alt={t("photoAlt")}
                 fill
                 unoptimized
                 className="object-cover"
@@ -222,7 +225,7 @@ export function FarmerProfileForm() {
               <span>{initials}</span>
             ) : (
               <span className="text-xs font-semibold uppercase tracking-wider text-primary/80">
-                Photo
+                {t("photoPlaceholder")}
               </span>
             )}
           </div>
@@ -254,9 +257,9 @@ export function FarmerProfileForm() {
                 <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
                 <circle cx="12" cy="13" r="3" />
               </svg>
-              <span>Change Photo</span>
+              <span>{t("changePhoto")}</span>
             </button>
-            <p className="text-[11px] text-muted">PNG or JPEG · Max 5 MB</p>
+            <p className="text-[11px] text-muted">{t("photoHint")}</p>
           </div>
         </div>
 
@@ -266,7 +269,7 @@ export function FarmerProfileForm() {
               htmlFor="farmer-full-name"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Full Name
+              {t("fullNameLabel")}
             </label>
             <input
               id="farmer-full-name"
@@ -277,7 +280,7 @@ export function FarmerProfileForm() {
                 setFullName(e.target.value);
                 setError(null);
               }}
-              placeholder="Ram Bahadur Thapa"
+              placeholder={t("fullNamePlaceholder")}
               className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -287,7 +290,7 @@ export function FarmerProfileForm() {
               htmlFor="farmer-phone"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Phone
+              {t("phoneLabel")}
             </label>
             <input
               id="farmer-phone"
@@ -298,7 +301,7 @@ export function FarmerProfileForm() {
                 setPhone(e.target.value);
                 setError(null);
               }}
-              placeholder="+977-XXXXXXXXXX"
+              placeholder={t("phonePlaceholder")}
               className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -310,7 +313,7 @@ export function FarmerProfileForm() {
               htmlFor="farmer-province"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Province
+              {t("provinceLabel")}
             </label>
             <div className="relative">
               <select
@@ -319,7 +322,7 @@ export function FarmerProfileForm() {
                 onChange={(e) => handleProvinceChange(e.target.value)}
                 className="w-full appearance-none rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 pr-10 text-sm text-foreground outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
               >
-                <option value="">Select Province</option>
+                <option value="">{t("selectProvince")}</option>
                 {NEPAL_PROVINCES.map((prov) => (
                   <option key={prov} value={prov}>
                     {prov}
@@ -346,7 +349,7 @@ export function FarmerProfileForm() {
               htmlFor="farmer-district"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              District
+              {t("districtLabel")}
             </label>
             <div className="relative">
               <select
@@ -360,7 +363,7 @@ export function FarmerProfileForm() {
                 className="w-full appearance-none rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 pr-10 text-sm text-foreground outline-none transition-all disabled:cursor-not-allowed disabled:opacity-60 focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
               >
                 <option value="">
-                  {province ? "Select District" : "Select Province first"}
+                  {province ? t("selectDistrict") : t("selectProvinceFirst")}
                 </option>
                 {availableDistricts.map((dist) => (
                   <option key={dist} value={dist}>
@@ -386,11 +389,11 @@ export function FarmerProfileForm() {
 
         <div>
           <span className="mb-2 block text-xs font-semibold text-muted">
-            My Crops
+            {t("myCropsLabel")}
           </span>
           {cropOptions.length === 0 ? (
             <p className="rounded-2xl border border-dashed border-border bg-background/70 px-4 py-3 text-xs text-muted">
-              No crops in the database catalog yet. Crops added to Supabase will appear here.
+              {t("noCrops")}
             </p>
           ) : (
             <div className="flex flex-wrap gap-3">
@@ -422,7 +425,7 @@ export function FarmerProfileForm() {
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
                     )}
-                    <span>{crop.name}</span>
+                    <span>{tCrops.has(crop.code) ? tCrops(crop.code) : crop.name}</span>
                   </button>
                 );
               })}
@@ -436,7 +439,7 @@ export function FarmerProfileForm() {
               htmlFor="farmer-farm-size"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Farm Size (optional)
+              {t("farmSizeLabel")}
             </label>
             <input
               id="farmer-farm-size"
@@ -448,7 +451,7 @@ export function FarmerProfileForm() {
                 setFarmSize(e.target.value);
                 setError(null);
               }}
-              placeholder="e.g. 5"
+              placeholder={t("farmSizePlaceholder")}
               className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -458,7 +461,7 @@ export function FarmerProfileForm() {
               htmlFor="farmer-farm-unit"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Unit
+              {t("unitLabel")}
             </label>
             <div className="relative">
               <select
@@ -471,7 +474,7 @@ export function FarmerProfileForm() {
               >
                 {FARM_SIZE_UNITS.map((unit) => (
                   <option key={unit} value={unit}>
-                    {unit}
+                    {t(`units.${unit}`)}
                   </option>
                 ))}
               </select>
@@ -515,7 +518,7 @@ export function FarmerProfileForm() {
             disabled={isSaving}
             className="btn-agri btn-agri-primary flex-1 px-8 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 sm:flex-none sm:min-w-[220px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
-            {isSaving ? "Saving..." : "Save Profile"}
+            {isSaving ? t("saving") : t("saveButton")}
           </button>
 
           <button
@@ -523,7 +526,7 @@ export function FarmerProfileForm() {
             onClick={handleCancel}
             className="btn-agri btn-agri-outline border border-border bg-surface-solid px-8 py-3.5 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
           >
-            Cancel
+            {t("cancelButton")}
           </button>
         </div>
       </form>

@@ -687,6 +687,7 @@ export async function listAdminBookings(
       id: string;
       farmer_name: string;
       technician_name: string;
+      crop_code: string | null;
       crop_name: string | null;
       scheduled_start_at: Date;
       consultation_fee_snapshot: string;
@@ -698,6 +699,7 @@ export async function listAdminBookings(
         b.id,
         f.name AS farmer_name,
         t.name AS technician_name,
+        c.code AS crop_code,
         c.name AS crop_name,
         b.scheduled_start_at,
         b.consultation_fee_snapshot::text AS consultation_fee_snapshot,
@@ -723,6 +725,7 @@ export async function listAdminBookings(
         id: b.id,
         farmerName: b.farmer_name,
         technicianName: b.technician_name,
+        cropCode: b.crop_code,
         crop: b.crop_name ?? "General",
         scheduledDate: b.scheduled_start_at,
         totalFee: Number(b.consultation_fee_snapshot),

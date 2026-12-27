@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AiRequestApiItem,
@@ -35,6 +36,8 @@ interface UploadedPhoto {
 
 export function BookTechnicianView() {
   const router = useRouter();
+  const t = useTranslations("bookTechnician");
+  const tCrops = useTranslations("crops");
   const searchParams = useSearchParams();
   const diagnosisIdParam = searchParams.get("diagnosisId");
   const technicianIdParam = searchParams.get("technicianId");
@@ -102,14 +105,14 @@ export function BookTechnicianView() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "Failed to load approved technicians."
+            : t("errLoadTechs")
         );
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [technicianIdParam]);
+  }, [technicianIdParam, t]);
 
   const specializations = useMemo(
     () => Array.from(new Set(technicians.map((t) => t.specialization))),
@@ -167,23 +170,23 @@ export function BookTechnicianView() {
     setError(null);
     const incoming = Array.from(fileList);
     if (remainingPhotoSlots <= 0) {
-      setError(`Maximum ${MAX_IMAGES} photos can be attached to a booking.`);
+      setError(t("errMaxPhotos", { max: MAX_IMAGES }));
       event.target.value = "";
       return;
     }
 
     const toRead = incoming.slice(0, remainingPhotoSlots);
     if (incoming.length > remainingPhotoSlots) {
-      setError(`Only up to ${MAX_IMAGES} photos are allowed per booking.`);
+      setError(t("errOnlyUpToPhotos", { max: MAX_IMAGES }));
     }
 
     for (const file of toRead) {
       if (!ALLOWED_MIME_TYPES.has(file.type)) {
-        setError(`${file.name}: only PNG and JPEG images are allowed.`);
+        setError(t("errOnlyPngJpeg", { name: file.name }));
         continue;
       }
       if (file.size > MAX_FILE_SIZE_BYTES) {
-        setError(`${file.name}: exceeds 10 MB limit.`);
+        setError(t("errFileTooLarge", { name: file.name }));
         continue;
       }
       const reader = new FileReader();
@@ -219,19 +222,19 @@ export function BookTechnicianView() {
     setError(null);
 
     if (!selectedTech) {
-      setError("Please select an approved technician.");
+      setError(t("errSelectTech"));
       return;
     }
     if (isTechUnavailable) {
-      setError("This technician is currently marked unavailable.");
+      setError(t("errTechUnavailable"));
       return;
     }
     if (!date) {
-      setError("Please choose a preferred consultation date.");
+      setError(t("errSelectDate"));
       return;
     }
     if (!slot) {
-      setError("Please select an available time slot.");
+      setError(t("errSelectSlot"));
       return;
     }
 
@@ -255,7 +258,7 @@ export function BookTechnicianView() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Please log in as a Farmer to send a booking request."
+          : t("errBookingFailed")
       );
     }
   }
@@ -264,10 +267,10 @@ export function BookTechnicianView() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Book Technician
+          {t("title")}
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Live approved technicians from Supabase. You only pay the 20% advance after they accept.
+          {t("subtitle")}
         </p>
       </div>
 
@@ -278,7 +281,7 @@ export function BookTechnicianView() {
             htmlFor="filter-specialization"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            Specialization
+            {t("filterSpecialization")}
           </label>
           <select
             id="filter-specialization"
@@ -289,7 +292,7 @@ export function BookTechnicianView() {
             }}
             className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           >
-            <option value="ALL">All</option>
+            <option value="ALL">{t("filterAll")}</option>
             {specializations.map((spec) => (
               <option key={spec} value={spec}>
                 {spec}
@@ -303,7 +306,7 @@ export function BookTechnicianView() {
             htmlFor="filter-district"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            District
+            {t("filterDistrict")}
           </label>
           <select
             id="filter-district"
@@ -314,7 +317,7 @@ export function BookTechnicianView() {
             }}
             className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           >
-            <option value="ALL">All</option>
+            <option value="ALL">{t("filterAll")}</option>
             {districts.map((dist) => (
               <option key={dist} value={dist}>
                 {dist}
@@ -331,15 +334,15 @@ export function BookTechnicianView() {
           <div className="space-y-4">
             {requestedTechMissing && (
               <div className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-2.5 text-xs font-medium text-amber-900">
-                The previously booked technician is currently unavailable in the approved list. Please choose another technician.
+                {t("requestedTechMissing")}
               </div>
             )}
             {filteredTechnicians.length === 0 ? (
               <div className="rounded-3xl border border-dashed border-border bg-surface-solid/80 p-8 text-center text-sm text-muted">
-                No approved technicians found in Supabase.
+                {t("emptyTitle")}
                 <div className="mt-3">
                   <Link href="/dashboard/admin/verification" className="font-semibold text-primary underline">
-                    Approve technicians in Admin
+                    {t("approveInAdmin")}
                   </Link>
                 </div>
               </div>
@@ -378,22 +381,22 @@ export function BookTechnicianView() {
                           {tech.name}
                         </h2>
                         <span className="inline-flex items-center rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                          ✓ Verified
+                          {t("verifiedBadge")}
                         </span>
                       </div>
                       <p className="text-xs font-medium text-primary">
                         {tech.specialization}
                       </p>
                       <p className="text-xs text-muted">
-                        {tech.experienceYears} yrs · {tech.district || "Nepal"}
+                        {t("experienceYears", { years: tech.experienceYears })} · {tech.district || t("defaultLocation")}
                       </p>
                       <p className="pt-1 text-xs font-semibold text-foreground">
-                        Rating{" "}
+                        {t("ratingLabel")}{" "}
                         <span className="text-harvest">
-                          {tech.reviewCount > 0 ? `★ ${tech.rating.toFixed(1)}` : "New"}
+                          {tech.reviewCount > 0 ? `★ ${tech.rating.toFixed(1)}` : t("ratingNew")}
                         </span>{" "}
-                        <span className="mx-1.5 text-border">|</span> Fee Rs{" "}
-                        {tech.consultationFee}
+                        <span className="mx-1.5 text-border">|</span>{" "}
+                        {t("feeLabel", { amount: tech.consultationFee })}
                       </p>
                     </div>
                   </button>
@@ -404,7 +407,9 @@ export function BookTechnicianView() {
 
           <aside className="h-fit rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-sm">
             <h2 className="text-base font-bold text-foreground">
-              Book {selectedTech ? selectedTech.name : "Technician"}
+              {t("bookCardTitle", {
+                name: selectedTech ? selectedTech.name : t("bookCardDefaultName"),
+              })}
             </h2>
 
             <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
@@ -413,7 +418,7 @@ export function BookTechnicianView() {
                   htmlFor="booking-date"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Date
+                  {t("dateLabel")}
                 </label>
                 <input
                   id="booking-date"
@@ -432,7 +437,7 @@ export function BookTechnicianView() {
                   htmlFor="booking-slot"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Available time slot
+                  {t("slotLabel")}
                 </label>
                 <select
                   id="booking-slot"
@@ -446,8 +451,8 @@ export function BookTechnicianView() {
                 >
                   <option value="">
                     {isTechUnavailable
-                      ? "Technician unavailable"
-                      : "Select Slot"}
+                      ? t("slotUnavailable")
+                      : t("slotSelect")}
                   </option>
                   {selectableSlots.map((s) => (
                     <option key={s} value={s}>
@@ -457,12 +462,12 @@ export function BookTechnicianView() {
                 </select>
                 {selectedTech && isTechUnavailable && (
                   <p className="mt-1.5 text-[11px] font-medium text-amber-800">
-                    This technician is currently marked unavailable for new bookings.
+                    {t("techUnavailableNote")}
                   </p>
                 )}
                 {selectedTech && !isTechUnavailable && !hasCustomSlots && (
                   <p className="mt-1.5 text-[11px] text-muted">
-                    No custom weekly hours published yet — showing standard 30-min consultation slots.
+                    {t("defaultSlotsNote")}
                   </p>
                 )}
               </div>
@@ -472,14 +477,14 @@ export function BookTechnicianView() {
                   htmlFor="booking-note"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Note (optional)
+                  {t("noteLabel")}
                 </label>
                 <textarea
                   id="booking-note"
                   rows={3}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="Describe your crop problem for the technician..."
+                  placeholder={t("notePlaceholder")}
                   className="w-full resize-none rounded-2xl border border-border bg-background/80 px-4 py-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
@@ -487,7 +492,10 @@ export function BookTechnicianView() {
               <div className="space-y-2 rounded-2xl border border-border bg-background/60 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-muted">
-                    Attached Photos ({existingPhotoCount + newPhotos.length}/{MAX_IMAGES})
+                    {t("attachedPhotos", {
+                      count: existingPhotoCount + newPhotos.length,
+                      max: MAX_IMAGES,
+                    })}
                   </span>
                   {remainingPhotoSlots > 0 && (
                     <button
@@ -495,7 +503,7 @@ export function BookTechnicianView() {
                       onClick={() => fileInputRef.current?.click()}
                       className="btn-agri btn-agri-outline border border-primary/30 bg-surface-tint px-3 py-1 text-[11px] font-semibold text-primary hover:border-primary/50"
                     >
-                      + Attach Photo
+                      {t("attachPhoto")}
                     </button>
                   )}
                 </div>
@@ -513,21 +521,25 @@ export function BookTechnicianView() {
                 {linkedDiagnosis && (
                   <div className="flex items-center justify-between gap-2 rounded-xl border border-accent/30 bg-surface-tint/70 px-3 py-2 text-[11px]">
                     <span className="truncate font-semibold text-primary">
-                      Linked: {linkedDiagnosis.cropName}
+                      {t("linkedLabel", {
+                        crop: tCrops.has(linkedDiagnosis.cropCode)
+                          ? tCrops(linkedDiagnosis.cropCode)
+                          : linkedDiagnosis.cropName,
+                      })}
                     </span>
                     <button
                       type="button"
                       onClick={() => setLinkedDiagnosis(null)}
                       className="font-semibold text-muted hover:text-red-700 cursor-pointer"
                     >
-                      Unlink
+                      {t("unlink")}
                     </button>
                   </div>
                 )}
 
                 {existingPhotoCount + newPhotos.length === 0 ? (
                   <p className="text-[11px] text-muted">
-                    Optional · Attach up to {MAX_IMAGES} PNG/JPEG photos for the technician.
+                    {t("photosHint", { max: MAX_IMAGES })}
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -542,7 +554,7 @@ export function BookTechnicianView() {
                           alt={img.name}
                           hasFile={img.hasFile}
                           className="h-full w-full object-cover"
-                          fallbackText="No file"
+                          fallbackText={t("noFile")}
                         />
                       </div>
                     ))}
@@ -561,7 +573,7 @@ export function BookTechnicianView() {
                         <button
                           type="button"
                           onClick={() => handleRemoveNewPhoto(photo.id)}
-                          aria-label={`Remove ${photo.name}`}
+                          aria-label={t("removePhotoAria", { name: photo.name })}
                           className="btn-agri absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center bg-foreground/85 text-[10px] text-white"
                         >
                           ×
@@ -574,16 +586,20 @@ export function BookTechnicianView() {
 
               <div className="space-y-1 rounded-2xl border border-border bg-background/70 p-3.5 text-xs">
                 <div className="flex items-center justify-between font-bold text-foreground">
-                  <span>Total Fee:</span>
-                  <span>Rs {totalFee}</span>
+                  <span>{t("totalFee")}</span>
+                  <span>{t("currencyAmount", { amount: totalFee })}</span>
                 </div>
                 <div className="flex items-center justify-between text-primary">
-                  <span>Advance 20% (accept pachi):</span>
-                  <span className="font-semibold">Rs {advanceAmount}</span>
+                  <span>{t("advanceFee")}</span>
+                  <span className="font-semibold">
+                    {t("currencyAmount", { amount: advanceAmount })}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between text-muted">
-                  <span>Final 80%:</span>
-                  <span className="font-semibold">Rs {finalAmount}</span>
+                  <span>{t("finalFee")}</span>
+                  <span className="font-semibold">
+                    {t("currencyAmount", { amount: finalAmount })}
+                  </span>
                 </div>
               </div>
 
@@ -598,7 +614,7 @@ export function BookTechnicianView() {
                 disabled={!selectedTech || isTechUnavailable || isSending}
                 className="btn-agri btn-agri-primary flex w-full items-center justify-center px-5 py-3.5 text-sm font-semibold text-white disabled:opacity-65"
               >
-                {isSending ? "Sending Request..." : "Send Booking Request"}
+                {isSending ? t("submitSending") : t("submitButton")}
               </button>
             </form>
           </aside>

@@ -36,6 +36,7 @@ function formatDate(iso: string): string {
 
 export function AdminRecordsView() {
   const t = useTranslations("adminRecords");
+  const tCrops = useTranslations("crops");
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -550,7 +551,11 @@ export function AdminRecordsView() {
                         <p className="text-muted">{booking.technicianName}</p>
                       </td>
                       <td className="px-5 py-3.5 text-xs">
-                        <p className="font-semibold text-foreground">{booking.crop}</p>
+                        <p className="font-semibold text-foreground">
+                          {booking.cropCode && tCrops.has(booking.cropCode)
+                            ? tCrops(booking.cropCode)
+                            : booking.crop}
+                        </p>
                         <p className="text-muted">Rs {booking.totalFee}</p>
                       </td>
                       <td className="px-5 py-3.5">

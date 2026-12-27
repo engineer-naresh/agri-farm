@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import {
   ChatComposer,
@@ -26,6 +27,7 @@ function formatTime(iso: string): string {
 }
 
 export function FarmerChatsView() {
+  const t = useTranslations("farmerChats");
   const searchParams = useSearchParams();
   const bookingIdParam = searchParams.get("bookingId");
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -69,7 +71,7 @@ export function FarmerChatsView() {
           setError(
             err instanceof ApiError
               ? err.message
-              : "Please log in as a Farmer to view live chats."
+              : t("errLogin")
           );
           setLoadingRooms(false);
         });
@@ -81,7 +83,7 @@ export function FarmerChatsView() {
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [t]);
 
   // Load & poll active room messages every 2.5s for live cross-device sync
   useEffect(() => {
@@ -167,7 +169,7 @@ export function FarmerChatsView() {
           setMessages((prev) => [...prev, res.message]);
         } catch (err) {
           setError(
-            err instanceof ApiError ? err.message : "Failed to send image."
+            err instanceof ApiError ? err.message : t("errSendImage")
           );
           return { ok: false, remainingImages: images.slice(i) };
         }
@@ -176,7 +178,7 @@ export function FarmerChatsView() {
       return { ok: true, remainingImages: [] };
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to send message."
+        err instanceof ApiError ? err.message : t("errSendMessage")
       );
       return { ok: false, remainingImages: images };
     } finally {
@@ -197,18 +199,17 @@ export function FarmerChatsView() {
     return (
       <div className="rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center">
         <h1 className="text-xl font-bold text-foreground">
-          {error ? "Login required for live chat" : "No active chats yet"}
+          {error ? t("emptyTitleLogin") : t("emptyTitle")}
         </h1>
         <p className="mx-auto mt-2 max-w-md text-sm text-muted">
-          {error ??
-            "A chat room opens automatically once the technician accepts your booking, admin confirms your 20% advance screenshot, and the technician confirms receiving the advance payout."}
+          {error ?? t("emptyDesc")}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
           <Link
             href={error ? "/login" : "/dashboard/farmer/bookings"}
             className="btn-agri btn-agri-primary px-6 py-3 text-sm font-semibold text-white"
           >
-            {error ? "Go to Login" : "Go to My Bookings"}
+            {error ? t("goToLogin") : t("goToBookings")}
           </Link>
         </div>
       </div>
@@ -220,10 +221,10 @@ export function FarmerChatsView() {
       {/* Left Chat Room List */}
       <aside className="rounded-3xl border border-border bg-surface-solid/80 p-3.5">
         <div className="mb-3 flex items-center justify-between px-2">
-          <h1 className="text-base font-extrabold text-foreground">Chats</h1>
+          <h1 className="text-base font-extrabold text-foreground">{t("title")}</h1>
           <span className="inline-flex items-center gap-1 rounded-full bg-surface-tint px-2 py-0.5 text-[10px] font-semibold text-primary">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
-            Live
+            {t("live")}
           </span>
         </div>
 
@@ -255,7 +256,7 @@ export function FarmerChatsView() {
                   <div className="flex shrink-0 items-center gap-1.5">
                     {room.finalPaid && (
                       <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                        Paid
+                        {t("paid")}
                       </span>
                     )}
                     {hasUnread && (
@@ -265,7 +266,7 @@ export function FarmerChatsView() {
                           <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
                         </span>
                         <span
-                          aria-label={`${room.unreadCount} unread messages`}
+                          aria-label={t("unreadAria", { count: room.unreadCount ?? 0 })}
                           className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
                         >
                           {room.unreadCount}
@@ -279,7 +280,7 @@ export function FarmerChatsView() {
                     hasUnread ? "font-semibold text-foreground" : "text-muted"
                   }`}
                 >
-                  {room.lastMessage ?? "Open conversation"}
+                  {room.lastMessage ?? t("openConversation")}
                 </p>
               </button>
             );
@@ -296,7 +297,7 @@ export function FarmerChatsView() {
                 {activeRoom.technicianName}
               </h2>
               <p className="text-xs text-muted">
-                Synced live with Supabase Postgres
+                {t("syncedLive")}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -305,10 +306,10 @@ export function FarmerChatsView() {
                   href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
                     activeRoom.technicianId
                   )}`}
-                  aria-label={`Rebook ${activeRoom.technicianName}`}
+                  aria-label={t("rebookAria", { name: activeRoom.technicianName })}
                   className="btn-agri btn-agri-primary inline-flex items-center px-4 py-1.5 text-xs font-semibold text-white"
                 >
-                  Rebook Technician
+                  {t("rebookTechnician")}
                 </Link>
               )}
               <span
@@ -319,7 +320,7 @@ export function FarmerChatsView() {
                 }`}
               >
                 {activeRoom.finalPaid
-                  ? "PAID"
+                  ? t("paidStatus")
                   : activeRoom.bookingStatus.replaceAll("_", " ")}
               </span>
             </div>
@@ -327,7 +328,7 @@ export function FarmerChatsView() {
 
           {activeRoom.farmerNote && (
             <div className="border-b border-border/70 bg-background/60 px-5 py-2.5 text-xs text-muted">
-              <span className="font-semibold text-primary">Case:</span>{" "}
+              <span className="font-semibold text-primary">{t("caseLabel")}</span>{" "}
               {activeRoom.farmerNote}
             </div>
           )}
@@ -335,7 +336,7 @@ export function FarmerChatsView() {
           <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
             {messages.length === 0 ? (
               <p className="py-10 text-center text-xs text-muted">
-                No messages yet. Say hello to start the consultation!
+                {t("noMessages")}
               </p>
             ) : (
               messages.map((msg) => {
@@ -389,8 +390,8 @@ export function FarmerChatsView() {
             key={activeBookingId ?? "empty"}
             disabled={false}
             sending={sending}
-            placeholder="Type your message..."
-            ariaLabel="Chat message"
+            placeholder={t("composerPlaceholder")}
+            ariaLabel={t("composerAriaLabel")}
             onSend={handleSend}
             onValidationError={setError}
           />
@@ -398,10 +399,10 @@ export function FarmerChatsView() {
       ) : (
         <section className="flex min-h-[540px] flex-col items-center justify-center rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center">
           <h2 className="text-lg font-bold text-foreground">
-            Select a conversation
+            {t("selectTitle")}
           </h2>
           <p className="mt-1.5 max-w-sm text-sm text-muted">
-            Choose a chat from the list to read messages and reply.
+            {t("selectDesc")}
           </p>
         </section>
       )}

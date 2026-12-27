@@ -8,8 +8,54 @@ const VALID_SEVERITIES = new Set(["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png"]);
+const MAX_FOLLOW_UP_LENGTH = 2000;
+const MAX_FOLLOW_UP_HISTORY = 20;
+const MAX_FOLLOW_UP_INLINE_IMAGE_BYTES = 12 * 1024 * 1024;
+const parsedMaxFollowUps = Number.parseInt(
+  process.env.AI_MAX_FOLLOW_UP_MESSAGES ?? "",
+  10
+);
+const MAX_FOLLOW_UP_TURNS =
+  Number.isInteger(parsedMaxFollowUps) && parsedMaxFollowUps >= 0
+    ? parsedMaxFollowUps
+    : 2;
+
+class GeminiRateLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GeminiRateLimitError";
+  }
+}
 
 type AiResponseLanguage = "ne" | "en";
+type GeminiPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+type GeminiContent = { role: "user" | "model"; parts: GeminiPart[] };
+
+function extractGeminiText(raw: {
+  candidates?: Array<{
+    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+  }>;
+}): string {
+  const partsList = raw.candidates?.[0]?.content?.parts ?? [];
+  const textPart = partsList.find((p) => !p.thought && typeof p.text === "string");
+  return textPart?.text ?? partsList[0]?.text ?? "";
+}
+
+function appendGeminiTurn(
+  contents: GeminiContent[],
+  role: "user" | "model",
+  parts: GeminiPart[]
+): void {
+  if (parts.length === 0) return;
+  const last = contents[contents.length - 1];
+  if (last && last.role === role) {
+    last.parts.push(...parts);
+  } else {
+    contents.push({ role, parts: [...parts] });
+  }
+}
 
 function normalizeLanguage(value: unknown): AiResponseLanguage {
   return value === "en" ? "en" : "ne";
@@ -130,9 +176,7 @@ async function callGeminiDiagnosis(input: {
       content?: { parts?: Array<{ text?: string; thought?: boolean }> };
     }>;
   };
-  const partsList = raw.candidates?.[0]?.content?.parts ?? [];
-  const textPart = partsList.find((p) => !p.thought && typeof p.text === "string");
-  const text = textPart?.text ?? partsList[0]?.text ?? "{}";
+  const text = extractGeminiText(raw) || "{}";
   const cleaned = text.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
   const obj = JSON.parse(cleaned) as Record<string, unknown>;
 
@@ -182,6 +226,109 @@ async function callGeminiDiagnosis(input: {
     },
     raw,
   };
+}
+
+async function callGeminiFollowUp(input: {
+  cropName: string;
+  subjectType: string;
+  initialDescription: string;
+  initialAnswerText: string | null;
+  images: Array<{ mimeType: string; fileData: Buffer }>;
+  history: Array<{ sender: "FARMER" | "AI"; content: string }>;
+  userMessage: string;
+  language: AiResponseLanguage;
+}): Promise<string> {
+  const languageRule =
+    input.language === "ne"
+      ? "Always reply strictly in simple, natural everyday Nepali (Devanagari script) that a local Nepali farmer can easily read and understand. Avoid difficult Sanskrit or overly academic words."
+      : "Always reply in clear, simple English suitable for farmers in Nepal.";
+
+  const systemText = [
+    "You are a helpful agricultural preliminary triage assistant continuing a follow-up conversation with a farmer in Nepal.",
+    "Never claim a confirmed diagnosis or prescribe unverified chemical dosages. Recommend booking a verified technician if symptoms worsen, spread quickly, or appear severe/urgent.",
+    "Keep replies practical, concise, direct to the farmer's follow-up question, and easy to read (short paragraphs or simple plain-text bullet points using '- ').",
+    languageRule,
+  ].join("\n");
+
+  const contents: GeminiContent[] = [];
+  const initialParts: GeminiPart[] = [
+    {
+      text: [
+        `Initial diagnosis case context:`,
+        `Subject type: ${input.subjectType}`,
+        `Crop/Animal: ${input.cropName}`,
+        `Farmer description: ${input.initialDescription}`,
+      ].join("\n"),
+    },
+  ];
+
+  let totalImageBytes = 0;
+  for (const img of input.images) {
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(img.mimeType)) continue;
+    if (totalImageBytes + img.fileData.length > MAX_FOLLOW_UP_INLINE_IMAGE_BYTES) {
+      continue;
+    }
+    totalImageBytes += img.fileData.length;
+    initialParts.push({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.fileData.toString("base64"),
+      },
+    });
+  }
+  appendGeminiTurn(contents, "user", initialParts);
+
+  if (input.initialAnswerText && input.initialAnswerText.trim()) {
+    appendGeminiTurn(contents, "model", [
+      { text: input.initialAnswerText.trim() },
+    ]);
+  }
+
+  for (const msg of input.history.slice(-MAX_FOLLOW_UP_HISTORY)) {
+    if (!msg.content.trim()) continue;
+    appendGeminiTurn(contents, msg.sender === "FARMER" ? "user" : "model", [
+      { text: msg.content.trim() },
+    ]);
+  }
+
+  appendGeminiTurn(contents, "user", [{ text: input.userMessage }]);
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemText }],
+      },
+      contents,
+      generationConfig: {
+        temperature: 0.4,
+        maxOutputTokens: 1024,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    if (res.status === 429) {
+      throw new GeminiRateLimitError(
+        `Gemini rate limit reached (429): ${errText.slice(0, 300)}`
+      );
+    }
+    throw new Error(`Gemini follow-up API error (${res.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const raw = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    }>;
+  };
+  const reply = extractGeminiText(raw).trim();
+  if (!reply) {
+    throw new Error("Gemini returned an empty follow-up response.");
+  }
+  return reply;
 }
 
 export async function listCrops(
@@ -499,6 +646,10 @@ export async function getAiRequestById(
     res.status(401).json({ message: "Authentication required." });
     return;
   }
+  if (!UUID_REGEX.test(id)) {
+    res.status(400).json({ message: "Invalid AI diagnosis ID." });
+    return;
+  }
 
   try {
     const [row] = await sequelize.query<{
@@ -561,6 +712,23 @@ export async function getAiRequestById(
       { replacements: { id }, type: QueryTypes.SELECT }
     );
 
+    const messages = await sequelize.query<{
+      id: string;
+      sender: "FARMER" | "AI";
+      content: string;
+      created_at: Date;
+    }>(
+      `
+      SELECT id, sender, content, created_at
+      FROM ai_messages
+      WHERE ai_request_id = :id
+      ORDER BY created_at ASC
+      `,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+
+    const farmerFollowUpsUsed = messages.filter((msg) => msg.sender === "FARMER").length;
+
     res.status(200).json({
       request: {
         id: row.id,
@@ -584,11 +752,269 @@ export async function getAiRequestById(
           sizeBytes: Number(img.size_bytes),
           hasFile: Boolean(img.has_file),
         })),
+        messages: messages.map((msg) => ({
+          id: msg.id,
+          sender: msg.sender,
+          content: msg.content,
+          createdAt: msg.created_at,
+        })),
+        maxFollowUpMessages: MAX_FOLLOW_UP_TURNS,
+        remainingFollowUps: Math.max(0, MAX_FOLLOW_UP_TURNS - farmerFollowUpsUsed),
       },
     });
   } catch (error) {
     console.error("Get AI request error:", error);
     res.status(500).json({ message: "Failed to load AI diagnosis." });
+  }
+}
+
+export async function postAiFollowUpMessage(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  const id = typeof req.params.id === "string" ? req.params.id : "";
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(id)) {
+    res.status(400).json({ message: "Invalid AI diagnosis ID." });
+    return;
+  }
+
+  const body = req.body as
+    | {
+        message?: unknown;
+        language?: unknown;
+      }
+    | undefined;
+
+  const message =
+    typeof body?.message === "string" ? body.message.trim() : "";
+  const language = normalizeLanguage(body?.language);
+
+  if (!message) {
+    res.status(400).json({ message: "Please enter a follow-up question." });
+    return;
+  }
+  if (message.length > MAX_FOLLOW_UP_LENGTH) {
+    res.status(400).json({
+      message: `Message is too long (maximum ${MAX_FOLLOW_UP_LENGTH} characters).`,
+    });
+    return;
+  }
+
+  try {
+    const [aiReq] = await sequelize.query<{
+      id: string;
+      crop_name: string;
+      subject_type: string;
+      description: string;
+      answer_text: string | null;
+    }>(
+      `
+      SELECT
+        ar.id,
+        c.name AS crop_name,
+        c.subject_type::text AS subject_type,
+        ar.description,
+        rsp.answer_text
+      FROM ai_requests ar
+      JOIN crops c ON c.id = ar.crop_id
+      LEFT JOIN ai_responses rsp ON rsp.ai_request_id = ar.id
+      WHERE ar.id = :id AND ar.farmer_id = :farmerId
+      LIMIT 1
+      `,
+      { replacements: { id, farmerId }, type: QueryTypes.SELECT }
+    );
+
+    if (!aiReq) {
+      res.status(404).json({ message: "AI diagnosis request not found." });
+      return;
+    }
+
+    const storedImages = await sequelize.query<{
+      mime_type: string | null;
+      file_data: Buffer | null;
+    }>(
+      `
+      SELECT mime_type, file_data
+      FROM ai_request_images
+      WHERE ai_request_id = :id AND file_data IS NOT NULL
+      ORDER BY created_at ASC
+      LIMIT 5
+      `,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+
+    const history = await sequelize.query<{
+      sender: "FARMER" | "AI";
+      content: string;
+    }>(
+      `
+      SELECT sender, content
+      FROM ai_messages
+      WHERE ai_request_id = :id
+      ORDER BY created_at ASC
+      `,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+
+    const farmerTurnsUsed = history.filter((m) => m.sender === "FARMER").length;
+    if (farmerTurnsUsed >= MAX_FOLLOW_UP_TURNS) {
+      res.status(429).json({
+        message: `You have reached the limit of ${MAX_FOLLOW_UP_TURNS} follow-up questions for this diagnosis. Please book a verified technician for further assistance.`,
+        maxFollowUpMessages: MAX_FOLLOW_UP_TURNS,
+        remainingFollowUps: 0,
+      });
+      return;
+    }
+
+    const images = storedImages
+      .filter(
+        (img): img is { mime_type: string; file_data: Buffer } =>
+          Boolean(img.mime_type && img.file_data)
+      )
+      .map((img) => ({ mimeType: img.mime_type, fileData: img.file_data }));
+
+    let reply: string;
+    try {
+      reply = await callGeminiFollowUp({
+        cropName: aiReq.crop_name,
+        subjectType: aiReq.subject_type,
+        initialDescription: aiReq.description,
+        initialAnswerText: aiReq.answer_text,
+        images,
+        history,
+        userMessage: message,
+        language,
+      });
+    } catch (error) {
+      console.error("Gemini follow-up error:", error);
+      if (error instanceof GeminiRateLimitError) {
+        res.status(429).json({
+          message:
+            "AI rate limit reached right now. Please wait a moment and try again, or book a verified technician.",
+        });
+        return;
+      }
+      res.status(502).json({
+        message: "AI reply failed. Please try sending your question again.",
+      });
+      return;
+    }
+
+    const transaction = await sequelize.transaction();
+    try {
+      await sequelize.query(
+        `SELECT id FROM ai_requests WHERE id = :id FOR UPDATE`,
+        { replacements: { id }, type: QueryTypes.SELECT, transaction }
+      );
+
+      const [countRow] = await sequelize.query<{ count: string }>(
+        `
+        SELECT COUNT(*)::text AS count
+        FROM ai_messages
+        WHERE ai_request_id = :id AND sender = 'FARMER'
+        `,
+        { replacements: { id }, type: QueryTypes.SELECT, transaction }
+      );
+      const currentCount = Number(countRow?.count ?? 0);
+      if (currentCount >= MAX_FOLLOW_UP_TURNS) {
+        await transaction.rollback();
+        res.status(429).json({
+          message: `You have reached the limit of ${MAX_FOLLOW_UP_TURNS} follow-up questions for this diagnosis. Please book a verified technician for further assistance.`,
+          maxFollowUpMessages: MAX_FOLLOW_UP_TURNS,
+          remainingFollowUps: 0,
+        });
+        return;
+      }
+
+      const [userRow] = await sequelize.query<{
+        id: string;
+        sender: "FARMER";
+        content: string;
+        created_at: Date;
+      }>(
+        `
+        INSERT INTO ai_messages (id, ai_request_id, sender, content, created_at)
+        VALUES (gen_random_uuid(), :id, 'FARMER', :content, clock_timestamp())
+        RETURNING id, sender, content, created_at
+        `,
+        {
+          replacements: { id, content: message },
+          type: QueryTypes.SELECT,
+          transaction,
+        }
+      );
+
+      if (!userRow) {
+        throw new Error("Failed to store farmer follow-up message.");
+      }
+
+      const [assistantRow] = await sequelize.query<{
+        id: string;
+        sender: "AI";
+        content: string;
+        created_at: Date;
+      }>(
+        `
+        INSERT INTO ai_messages (id, ai_request_id, sender, content, created_at)
+        VALUES (
+          gen_random_uuid(),
+          :id,
+          'AI',
+          :content,
+          GREATEST(clock_timestamp(), CAST(:afterTime AS timestamptz) + interval '1 millisecond')
+        )
+        RETURNING id, sender, content, created_at
+        `,
+        {
+          replacements: {
+            id,
+            content: reply,
+            afterTime: new Date(userRow.created_at).toISOString(),
+          },
+          type: QueryTypes.SELECT,
+          transaction,
+        }
+      );
+
+      if (!assistantRow) {
+        throw new Error("Failed to store AI follow-up reply.");
+      }
+
+      await sequelize.query(
+        `UPDATE ai_requests SET updated_at = clock_timestamp() WHERE id = :id`,
+        { replacements: { id }, transaction }
+      );
+
+      await transaction.commit();
+
+      res.status(201).json({
+        userMessage: {
+          id: userRow.id,
+          sender: userRow.sender,
+          content: userRow.content,
+          createdAt: userRow.created_at,
+        },
+        assistantMessage: {
+          id: assistantRow.id,
+          sender: assistantRow.sender,
+          content: assistantRow.content,
+          createdAt: assistantRow.created_at,
+        },
+        maxFollowUpMessages: MAX_FOLLOW_UP_TURNS,
+        remainingFollowUps: Math.max(0, MAX_FOLLOW_UP_TURNS - (currentCount + 1)),
+      });
+    } catch (error) {
+      await transaction.rollback();
+      throw error;
+    }
+  } catch (error) {
+    console.error("Post AI follow-up error:", error);
+    res.status(500).json({ message: "Failed to continue AI conversation." });
   }
 }
 

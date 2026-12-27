@@ -43,6 +43,9 @@ function readBlobAsDataUrl(blob: Blob): Promise<string | null> {
 
 export function FarmerDashboard() {
   const t = useTranslations("farmerDashboard");
+  const tCrops = useTranslations("crops");
+  const cropLabel = (item: { code: string; name: string }) =>
+    tCrops.has(item.code) ? tCrops(item.code) : item.name;
   const locale = useLocale();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -400,7 +403,7 @@ export function FarmerDashboard() {
                   <optgroup label={t("cropsGroup")}>
                     {cropItems.map((option) => (
                       <option key={option.code} value={option.code}>
-                        {option.name}
+                        {cropLabel(option)}
                       </option>
                     ))}
                   </optgroup>
@@ -409,7 +412,7 @@ export function FarmerDashboard() {
                   <optgroup label={t("animalsGroup")}>
                     {animalItems.map((option) => (
                       <option key={option.code} value={option.code}>
-                        {option.name}
+                        {cropLabel(option)}
                       </option>
                     ))}
                   </optgroup>

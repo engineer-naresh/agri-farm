@@ -7,6 +7,7 @@ import {
   getAiRequestImageFile,
   listCrops,
   listMyAiRequests,
+  postAiFollowUpMessage,
 } from "./ai.controllers.js";
 
 const aiRouter: Router = Router();
@@ -25,6 +26,12 @@ aiRouter.post(
   requireAuth,
   requireRole("FARMER"),
   createAiRequest
+);
+aiRouter.post(
+  "/requests/:id/messages",
+  requireAuth,
+  requireRole("FARMER"),
+  postAiFollowUpMessage
 );
 aiRouter.patch("/requests/:id/approve", requireAuth, requireRole("FARMER"), approveAiRequest);
 

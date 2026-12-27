@@ -32,12 +32,16 @@ function toCategoryValue(item: CropCatalogApiItem): string {
 
 function getCategoryLabel(
   value: string,
-  options: CropCatalogApiItem[]
+  options: CropCatalogApiItem[],
+  getName: (item: CropCatalogApiItem) => string,
+  cropsGroupLabel: string,
+  animalsGroupLabel: string
 ): string {
   const match = options.find((opt) => toCategoryValue(opt) === value);
   if (match) {
-    const groupLabel = match.subjectType === "ANIMAL" ? "Animals" : "Crops";
-    return `${groupLabel} — ${match.name}`;
+    const groupLabel =
+      match.subjectType === "ANIMAL" ? animalsGroupLabel : cropsGroupLabel;
+    return `${groupLabel} — ${getName(match)}`;
   }
   return value;
 }
@@ -45,6 +49,9 @@ function getCategoryLabel(
 export function HeroAiInput() {
   const t = useTranslations("heroAi");
   const tc = useTranslations("common");
+  const tCrops = useTranslations("crops");
+  const cropLabel = (item: { code: string; name: string }) =>
+    tCrops.has(item.code) ? tCrops(item.code) : item.name;
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<SelectedImage[]>([]);
@@ -177,7 +184,13 @@ export function HeroAiInput() {
     try {
       savePendingDiagnosis({
         category,
-        categoryLabel: getCategoryLabel(category, cropOptions),
+        categoryLabel: getCategoryLabel(
+          category,
+          cropOptions,
+          cropLabel,
+          t("cropsGroup"),
+          t("animalsGroup")
+        ),
         description: trimmed,
         imageCount: images.length,
         imageNames: images.map((img) => img.file.name),
@@ -316,7 +329,7 @@ export function HeroAiInput() {
                       key={option.id}
                       value={toCategoryValue(option)}
                     >
-                      {option.name}
+                      {cropLabel(option)}
                     </option>
                   ))}
                 </optgroup>
@@ -328,7 +341,7 @@ export function HeroAiInput() {
                       key={option.id}
                       value={toCategoryValue(option)}
                     >
-                      {option.name}
+                      {cropLabel(option)}
                     </option>
                   ))}
                 </optgroup>

@@ -28,6 +28,7 @@ export function TechnicianRequestDetailView({
   requestId: string;
 }) {
   const t = useTranslations("techRequestDetail");
+  const tCrops = useTranslations("crops");
   const router = useRouter();
   const [booking, setBooking] = useState<BookingApiItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -279,7 +280,9 @@ export function TechnicianRequestDetailView({
                 <div>
                   <dt className="inline font-bold text-foreground">{t("labelCrop")} </dt>
                   <dd className="inline font-semibold text-primary">
-                    {booking.cropName}
+                    {booking.cropCode && tCrops.has(booking.cropCode)
+                      ? tCrops(booking.cropCode)
+                      : booking.cropName}
                   </dd>
                 </div>
               )}

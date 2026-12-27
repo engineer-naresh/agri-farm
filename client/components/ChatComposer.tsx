@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { ChangeEvent, FormEvent, ReactNode, useRef, useState } from "react";
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg"]);
@@ -57,6 +58,7 @@ export function ChatComposer({
   }) => Promise<ChatSendResult>;
   onValidationError: (message: string | null) => void;
 }) {
+  const t = useTranslations("chatComposer");
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [draftText, setDraftText] = useState("");
   const [pendingImages, setPendingImages] = useState<PendingChatImage[]>([]);
@@ -70,7 +72,7 @@ export function ChatComposer({
 
     const remainingSlots = MAX_CHAT_IMAGES - pendingImages.length;
     if (remainingSlots <= 0) {
-      onValidationError(`You can attach up to ${MAX_CHAT_IMAGES} images at once.`);
+      onValidationError(t("errMaxImages", { max: MAX_CHAT_IMAGES }));
       return;
     }
 
@@ -78,15 +80,15 @@ export function ChatComposer({
     const validFiles: File[] = [];
     for (const file of files) {
       if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-        errors.push(`${file.name}: only PNG and JPEG images are allowed.`);
+        errors.push(t("errOnlyPngJpeg", { name: file.name }));
         continue;
       }
       if (file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
-        errors.push(`${file.name}: must be smaller than 10 MB.`);
+        errors.push(t("errMaxSize", { name: file.name }));
         continue;
       }
       if (validFiles.length >= remainingSlots) {
-        errors.push(`Maximum ${MAX_CHAT_IMAGES} images can be attached at once.`);
+        errors.push(t("errMaxAttach", { max: MAX_CHAT_IMAGES }));
         break;
       }
       validFiles.push(file);
@@ -155,8 +157,7 @@ export function ChatComposer({
               <path d="M7 11V7a5 5 0 0 1 10 0v4" />
             </svg>
             <span>
-              {disabledReason ??
-                "Chat is disabled because the final payment has been completed."}
+              {disabledReason ?? t("disabledDefault")}
             </span>
           </p>
           {disabledAction}
@@ -174,10 +175,11 @@ export function ChatComposer({
         <div className="mb-2.5 rounded-2xl border border-accent/35 bg-surface-tint/60 p-2.5">
           <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
             <p className="text-[11px] font-semibold text-primary">
-              {imageCount}/{MAX_CHAT_IMAGES}{" "}
-              {imageCount === 1 ? "photo" : "photos"} selected
+              {imageCount === 1
+                ? t("selectedOne", { count: imageCount, max: MAX_CHAT_IMAGES })
+                : t("selectedMany", { count: imageCount, max: MAX_CHAT_IMAGES })}
               <span className="ml-1 font-normal text-muted">
-                · Optional caption attaches to the last photo
+                {t("captionHint")}
               </span>
             </p>
             {imageCount > 1 && (
@@ -190,7 +192,7 @@ export function ChatComposer({
                 disabled={sending}
                 className="btn-agri px-2 py-0.5 text-[11px] font-semibold text-muted hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
               >
-                Clear all
+                {t("clearAll")}
               </button>
             )}
           </div>
@@ -212,7 +214,7 @@ export function ChatComposer({
                   type="button"
                   onClick={() => handleRemoveImage(img.id)}
                   disabled={sending}
-                  aria-label={`Remove ${img.name}`}
+                  aria-label={t("removeAria", { name: img.name })}
                   className="absolute -right-1.5 -top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full border border-border bg-surface-solid text-xs font-bold leading-none text-muted shadow-xs hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
                 >
                   ×
@@ -231,14 +233,14 @@ export function ChatComposer({
           multiple
           onChange={handleFileChange}
           className="sr-only"
-          aria-label="Attach images"
+          aria-label={t("attachAria")}
         />
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={sending || imageCount >= MAX_CHAT_IMAGES}
-          title={`Share up to ${MAX_CHAT_IMAGES} PNG or JPEG photos (max 10 MB each)`}
-          aria-label="Share images"
+          title={t("shareTitle", { max: MAX_CHAT_IMAGES })}
+          aria-label={t("shareAria")}
           className="btn-agri btn-agri-outline inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-background/85 text-primary hover:border-primary/40 hover:bg-surface-tint disabled:opacity-60"
         >
           <svg
@@ -262,7 +264,7 @@ export function ChatComposer({
           value={draftText}
           onChange={(e) => setDraftText(e.target.value)}
           placeholder={
-            imageCount > 0 ? "Add a caption (optional)..." : placeholder
+            imageCount > 0 ? t("captionPlaceholder") : placeholder
           }
           aria-label={ariaLabel}
           className="min-w-0 flex-1 rounded-full border border-border bg-background/85 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/70 outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
@@ -276,8 +278,8 @@ export function ChatComposer({
           {sending
             ? "..."
             : imageCount > 1
-              ? `Send (${imageCount})`
-              : "Send"}
+              ? t("sendCount", { count: imageCount })
+              : t("send")}
         </button>
       </form>
     </div>

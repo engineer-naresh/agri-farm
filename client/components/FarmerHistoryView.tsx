@@ -36,6 +36,7 @@ function formatDate(iso?: string | null): string {
 export function FarmerHistoryView() {
   const t = useTranslations("farmerHistory");
   const tc = useTranslations("common");
+  const tCrops = useTranslations("crops");
   const [activeTab, setActiveTab] = useState<HistoryTab>("ai");
   const [searchQuery, setSearchQuery] = useState("");
   const [diagnoses, setDiagnoses] = useState<AiRequestApiItem[]>([]);
@@ -150,7 +151,7 @@ export function FarmerHistoryView() {
       return {
         id: d.id,
         date: formatDate(d.approvedAt ?? d.createdAt),
-        crop: d.cropName,
+        crop: tCrops.has(d.cropCode) ? tCrops(d.cropCode) : d.cropName,
         problem: d.description,
         statusLabel: pill.label,
         statusClass: pill.className,

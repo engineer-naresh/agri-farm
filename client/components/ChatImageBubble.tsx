@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { fetchProtectedDocumentBlob, getChatMessageImageUrl } from "@/lib/api";
@@ -17,12 +18,13 @@ export function ChatImageBubble({
   hasImage?: boolean;
   isMine: boolean;
 }) {
+  const t = useTranslations("chatImageBubble");
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
 
   const url = getChatMessageImageUrl(bookingId, messageId);
-  const alt = imageName || "Shared consultation photo";
+  const alt = imageName || t("altDefault");
 
   useEffect(() => {
     if (!hasImage) return;
@@ -72,7 +74,7 @@ export function ChatImageBubble({
             : "border-border bg-surface-tint/60 text-muted"
         }`}
       >
-        <span>Image preview unavailable</span>
+        <span>{t("previewUnavailable")}</span>
       </div>
     );
   }
@@ -80,7 +82,7 @@ export function ChatImageBubble({
   if (!blobUrl) {
     return (
       <div
-        aria-label="Loading image"
+        aria-label={t("loadingAria")}
         className={`h-40 w-56 animate-pulse rounded-xl ${
           isMine ? "bg-white/20" : "bg-surface-tint/80"
         }`}
@@ -94,8 +96,8 @@ export function ChatImageBubble({
         type="button"
         onClick={() => setOpen(true)}
         className="group relative block cursor-pointer overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        title="Click to view full image"
-        aria-label={`View full image: ${alt}`}
+        title={t("viewTitle")}
+        aria-label={t("viewAria", { alt })}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -104,7 +106,7 @@ export function ChatImageBubble({
           className="max-h-60 max-w-[260px] rounded-xl object-cover transition-transform duration-200 group-hover:scale-[1.02]"
         />
         <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center bg-gradient-to-t from-black/65 via-black/30 to-transparent px-2.5 pb-2 pt-6 text-[11px] font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100">
-          Click to view
+          {t("clickToView")}
         </span>
       </button>
 
@@ -116,7 +118,7 @@ export function ChatImageBubble({
             isMine ? "text-emerald-50/90 hover:text-white" : "text-primary"
           }`}
         >
-          View full
+          {t("viewFull")}
         </button>
         <a
           href={blobUrl}
@@ -126,7 +128,7 @@ export function ChatImageBubble({
             isMine ? "text-emerald-50/90 hover:text-white" : "text-primary"
           }`}
         >
-          <span>Open in tab</span>
+          <span>{t("openInTab")}</span>
           <svg
             aria-hidden="true"
             className="h-3 w-3"
@@ -168,7 +170,7 @@ export function ChatImageBubble({
                     rel="noopener noreferrer"
                     className="btn-agri btn-agri-outline inline-flex items-center gap-1.5 border border-primary/30 bg-surface-solid px-3.5 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
                   >
-                    <span>Open in Tab</span>
+                    <span>{t("openInTabTitle")}</span>
                     <svg
                       aria-hidden="true"
                       className="h-3.5 w-3.5"
@@ -189,12 +191,12 @@ export function ChatImageBubble({
                     download={alt}
                     className="btn-agri btn-agri-outline inline-flex items-center gap-1 border border-border bg-surface-solid px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-surface-tint"
                   >
-                    Download
+                    {t("download")}
                   </a>
                   <button
                     type="button"
                     onClick={() => setOpen(false)}
-                    aria-label="Close image preview"
+                    aria-label={t("closeAria")}
                     className="btn-agri inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-solid text-base font-semibold leading-none text-foreground hover:bg-surface-tint"
                   >
                     ×

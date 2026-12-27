@@ -1,9 +1,12 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { FormEvent, useEffect, useState } from "react";
 import { ApiError, changePasswordRequest } from "@/lib/api";
 
 export function ChangePasswordCard() {
+  const t = useTranslations("changePassword");
+  const tc = useTranslations("common");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -26,19 +29,19 @@ export function ChangePasswordCard() {
     setSuccessMessage(null);
 
     if (!currentPassword) {
-      setError("Please enter your current password.");
+      setError(t("errCurrentRequired"));
       return;
     }
     if (newPassword.length < 8) {
-      setError("New password must be at least 8 characters long.");
+      setError(t("errMinLength"));
       return;
     }
     if (newPassword === currentPassword) {
-      setError("New password must be different from your current password.");
+      setError(t("errSamePassword"));
       return;
     }
     if (confirmPassword !== newPassword) {
-      setError("New password and confirmation do not match.");
+      setError(t("errMismatch"));
       return;
     }
 
@@ -55,12 +58,12 @@ export function ChangePasswordCard() {
       setShowCurrent(false);
       setShowNew(false);
       setShowConfirm(false);
-      setSuccessMessage(res.message || "Password updated successfully.");
+      setSuccessMessage(res.message || t("success"));
     } catch (err: unknown) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Failed to update password. Please try again."
+          : t("errUpdate")
       );
     } finally {
       setIsSubmitting(false);
@@ -70,9 +73,9 @@ export function ChangePasswordCard() {
   return (
     <section className="mt-8 rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
       <div className="mb-4">
-        <h2 className="text-base font-bold text-foreground">Change Password</h2>
+        <h2 className="text-base font-bold text-foreground">{t("title")}</h2>
         <p className="mt-1 text-xs text-muted">
-          Update your account password. Use at least 8 characters.
+          {t("subtitle")}
         </p>
       </div>
 
@@ -83,7 +86,7 @@ export function ChangePasswordCard() {
               htmlFor="cp-current-password"
               className="block text-xs font-semibold text-muted"
             >
-              Current Password
+              {t("currentLabel")}
             </label>
             <button
               type="button"
@@ -91,7 +94,7 @@ export function ChangePasswordCard() {
               aria-pressed={showCurrent}
               className="btn-agri px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-surface-tint"
             >
-              {showCurrent ? "Hide" : "Show"}
+              {showCurrent ? tc("hide") : tc("show")}
             </button>
           </div>
           <input
@@ -104,7 +107,7 @@ export function ChangePasswordCard() {
               setError(null);
               setSuccessMessage(null);
             }}
-            placeholder="Enter your current password"
+            placeholder={t("currentPlaceholder")}
             className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
         </div>
@@ -116,7 +119,7 @@ export function ChangePasswordCard() {
                 htmlFor="cp-new-password"
                 className="block text-xs font-semibold text-muted"
               >
-                New Password
+                {t("newLabel")}
               </label>
               <button
                 type="button"
@@ -124,7 +127,7 @@ export function ChangePasswordCard() {
                 aria-pressed={showNew}
                 className="btn-agri px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-surface-tint"
               >
-                {showNew ? "Hide" : "Show"}
+                {showNew ? tc("hide") : tc("show")}
               </button>
             </div>
             <input
@@ -137,7 +140,7 @@ export function ChangePasswordCard() {
                 setError(null);
                 setSuccessMessage(null);
               }}
-              placeholder="At least 8 characters"
+              placeholder={t("newPlaceholder")}
               className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -148,7 +151,7 @@ export function ChangePasswordCard() {
                 htmlFor="cp-confirm-password"
                 className="block text-xs font-semibold text-muted"
               >
-                Confirm New Password
+                {t("confirmLabel")}
               </label>
               <button
                 type="button"
@@ -156,7 +159,7 @@ export function ChangePasswordCard() {
                 aria-pressed={showConfirm}
                 className="btn-agri px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-surface-tint"
               >
-                {showConfirm ? "Hide" : "Show"}
+                {showConfirm ? tc("hide") : tc("show")}
               </button>
             </div>
             <input
@@ -169,7 +172,7 @@ export function ChangePasswordCard() {
                 setError(null);
                 setSuccessMessage(null);
               }}
-              placeholder="Re-enter your new password"
+              placeholder={t("confirmPlaceholder")}
               className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -198,7 +201,7 @@ export function ChangePasswordCard() {
           disabled={isSubmitting}
           className="btn-agri btn-agri-primary px-8 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          {isSubmitting ? "Updating..." : "Update Password"}
+          {isSubmitting ? t("updating") : t("updateButton")}
         </button>
       </form>
     </section>

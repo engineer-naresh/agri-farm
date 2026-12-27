@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import {
+  AiChatMessageApiItem,
   AiRequestApiItem,
   ApiError,
   approveAiRequestApi,
   fetchAiRequestById,
   fetchMyAiRequests,
   getAiRequestImageUrl,
+  sendAiFollowUpMessageApi,
 } from "@/lib/api";
 import { ProtectedImage } from "@/components/ProtectedImage";
 
@@ -24,9 +26,12 @@ const SEVERITY_BADGES: Record<AiRequestApiItem["severity"], string> = {
 
 export function FarmerAiResponseView() {
   const t = useTranslations("farmerAiResponse");
+  const tCrops = useTranslations("crops");
+  const locale = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedId = searchParams.get("id");
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   const [record, setRecord] = useState<AiRequestApiItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -35,26 +40,45 @@ export function FarmerAiResponseView() {
   const [actionTaken, setActionTaken] = useState(false);
   const [zoomed, setZoomed] = useState(false);
 
+  const [followUpMessages, setFollowUpMessages] = useState<AiChatMessageApiItem[]>([]);
+  const [followUpInput, setFollowUpInput] = useState("");
+  const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(null);
+  const [isSendingFollowUp, setIsSendingFollowUp] = useState(false);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError(null);
 
     const load = async () => {
       try {
         if (requestedId) {
           const res = await fetchAiRequestById(requestedId);
           if (!active) return;
+          setError(null);
+          setFollowUpError(null);
+          setPendingUserMessage(null);
+          setFollowUpInput("");
           setRecord(res.request);
+          setFollowUpMessages(res.request.messages ?? []);
         } else {
           const list = await fetchMyAiRequests();
           const latest = list.requests[0];
           if (latest) {
             const detail = await fetchAiRequestById(latest.id);
             if (!active) return;
+            setError(null);
+            setFollowUpError(null);
+            setPendingUserMessage(null);
+            setFollowUpInput("");
             setRecord(detail.request);
+            setFollowUpMessages(detail.request.messages ?? []);
           } else if (active) {
+            setError(null);
+            setFollowUpError(null);
+            setPendingUserMessage(null);
+            setFollowUpInput("");
             setRecord(null);
+            setFollowUpMessages([]);
           }
         }
       } catch (err: unknown) {
@@ -69,13 +93,21 @@ export function FarmerAiResponseView() {
       }
     };
 
-    load();
+    void load();
     return () => {
       active = false;
     };
   }, [requestedId, t]);
 
-  if (loading) {
+  useEffect(() => {
+    if (followUpMessages.length === 0 && !pendingUserMessage) return;
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [followUpMessages.length, pendingUserMessage]);
+
+  const isSwitchingRecord =
+    requestedId !== null && !error && record !== null && record.id !== requestedId;
+
+  if (loading || isSwitchingRecord) {
     return (
       <div className="space-y-4">
         <div className="h-12 w-56 animate-pulse rounded-2xl bg-surface-tint" />
@@ -141,6 +173,72 @@ export function FarmerAiResponseView() {
       `/dashboard/farmer/book-technician?diagnosisId=${encodeURIComponent(record.id)}`
     );
   }
+
+  const maxFollowUps = record.maxFollowUpMessages ?? 2;
+  const farmerMessagesSent = followUpMessages.filter(
+    (m) => m.sender === "FARMER"
+  ).length;
+  const remainingFollowUps = Math.max(0, maxFollowUps - farmerMessagesSent);
+  const isFollowUpLimitReached = remainingFollowUps <= 0;
+
+  async function submitFollowUp(rawText: string) {
+    if (!record || isSendingFollowUp || isFollowUpLimitReached) return;
+    const text = rawText.trim();
+    if (!text) return;
+
+    setFollowUpError(null);
+    setFollowUpInput("");
+    setPendingUserMessage(text);
+    setIsSendingFollowUp(true);
+
+    try {
+      const res = await sendAiFollowUpMessageApi(record.id, {
+        message: text,
+        language: locale === "en" ? "en" : "ne",
+      });
+      setFollowUpMessages((prev) => [
+        ...prev,
+        res.userMessage,
+        res.assistantMessage,
+      ]);
+      setPendingUserMessage(null);
+    } catch (err: unknown) {
+      setPendingUserMessage(null);
+      setFollowUpInput(text);
+      setFollowUpError(
+        err instanceof ApiError ? err.message : t("chatErrSend")
+      );
+    } finally {
+      setIsSendingFollowUp(false);
+    }
+  }
+
+  function handleFollowUpSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitFollowUp(followUpInput);
+  }
+
+  function handleFollowUpKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submitFollowUp(followUpInput);
+    }
+  }
+
+  function formatTime(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString(locale === "ne" ? "ne-NP" : "en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  const suggestionChips = [
+    t("chatSuggestions.s1"),
+    t("chatSuggestions.s2"),
+    t("chatSuggestions.s3"),
+  ];
 
   return (
     <div className="space-y-6">
@@ -266,7 +364,9 @@ export function FarmerAiResponseView() {
           <span className="font-semibold text-muted">
             {record.subjectType === "ANIMAL" ? t("labelAnimal") : t("labelCrop")}
           </span>{" "}
-          <span className="font-semibold text-primary">{record.cropName}</span>
+          <span className="font-semibold text-primary">
+            {tCrops.has(record.cropCode) ? tCrops(record.cropCode) : record.cropName}
+          </span>
         </p>
         <p className="mt-2 text-sm leading-relaxed text-foreground">
           <span className="font-semibold text-muted">{t("labelDescription")}</span>{" "}
@@ -319,9 +419,175 @@ export function FarmerAiResponseView() {
           </div>
         </dl>
 
-        <p className="mt-5 rounded-2xl border border-border bg-background/80 px-4 py-2.5 text-xs font-medium italic text-muted">
+        <p className="mt-5 rounded-2xl border border-border bg-background/80 px-4 py-2.5 text-sm font-bold italic text-muted">
           {t("disclaimer")}
         </p>
+      </section>
+
+      <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-sm sm:p-6">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3">
+          <div>
+            <h2 className="text-base font-bold text-foreground">
+              {t("chatTitle")}
+            </h2>
+            <p className="mt-1 text-xs text-muted">{t("chatSubtitle")}</p>
+          </div>
+          <span
+            className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold ${
+              isFollowUpLimitReached
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-accent/30 bg-surface-tint text-primary"
+            }`}
+          >
+            {isFollowUpLimitReached
+              ? t("chatLimitBadge", { max: maxFollowUps })
+              : t("chatRemaining", { remaining: remainingFollowUps, max: maxFollowUps })}
+          </span>
+        </div>
+
+        <div className="max-h-[420px] space-y-3 overflow-y-auto pr-1">
+          {followUpMessages.length === 0 && !pendingUserMessage ? (
+            isFollowUpLimitReached ? null : (
+              <div className="space-y-3 rounded-2xl border border-dashed border-border bg-background/60 p-4">
+                <p className="text-xs font-medium text-muted">{t("chatEmpty")}</p>
+                <div className="flex flex-wrap gap-2">
+                  {suggestionChips.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      disabled={isSendingFollowUp}
+                      onClick={() => void submitFollowUp(chip)}
+                      className="btn-agri btn-agri-outline rounded-full border border-primary/25 bg-surface-tint px-3.5 py-1.5 text-left text-xs font-semibold text-primary hover:border-primary hover:bg-primary/10 disabled:opacity-60"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )
+          ) : (
+            <>
+              {followUpMessages.map((msg) => {
+                const isFarmer = msg.sender === "FARMER";
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex ${isFarmer ? "justify-end" : "justify-start"}`}
+                  >
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-xs sm:max-w-[80%] ${
+                        isFarmer
+                          ? "rounded-br-md bg-primary text-white"
+                          : "rounded-bl-md border border-accent/25 bg-surface-tint text-foreground"
+                      }`}
+                    >
+                      <div
+                        className={`mb-1 flex items-center justify-between gap-3 text-[11px] font-semibold ${
+                          isFarmer ? "text-white/80" : "text-primary"
+                        }`}
+                      >
+                        <span>{isFarmer ? t("chatFarmerLabel") : t("chatAiLabel")}</span>
+                        <span className="font-normal opacity-80">
+                          {formatTime(msg.createdAt)}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                      {!isFarmer && (
+                        <p className="mt-2.5 border-t border-accent/20 pt-2 text-xs font-bold italic text-muted">
+                          {t("disclaimer")}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {pendingUserMessage && (
+                <>
+                  <div className="flex justify-end">
+                    <div className="max-w-[88%] rounded-2xl rounded-br-md bg-primary/90 px-4 py-3 text-sm leading-relaxed text-white shadow-xs sm:max-w-[80%]">
+                      <div className="mb-1 text-[11px] font-semibold text-white/80">
+                        {t("chatFarmerLabel")}
+                      </div>
+                      <p className="whitespace-pre-wrap break-words">
+                        {pendingUserMessage}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex justify-start">
+                    <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md border border-accent/25 bg-surface-tint px-4 py-3 text-xs font-medium text-primary">
+                      <span className="inline-flex gap-1" aria-hidden="true">
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:-0.2s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:-0.1s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary" />
+                      </span>
+                      <span>{t("chatThinking")}</span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          <div ref={chatEndRef} />
+        </div>
+
+        {followUpError && (
+          <p
+            role="alert"
+            className="mt-3 animate-pop-in rounded-2xl border border-red-200 bg-red-50/95 px-4 py-2.5 text-xs font-medium text-red-700"
+          >
+            {followUpError}
+          </p>
+        )}
+
+        {isFollowUpLimitReached ? (
+          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-900">
+            <p className="font-bold">{t("chatLimitReachedTitle")}</p>
+            <p className="mt-0.5 leading-relaxed">
+              {t("chatLimitReachedDesc", { max: maxFollowUps })}
+            </p>
+          </div>
+        ) : (
+          <form onSubmit={handleFollowUpSubmit} className="mt-4 space-y-2.5">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+              <textarea
+                rows={2}
+                value={followUpInput}
+                onChange={(e) => {
+                  setFollowUpInput(e.target.value);
+                  if (followUpError) setFollowUpError(null);
+                }}
+                onKeyDown={handleFollowUpKeyDown}
+                disabled={isSendingFollowUp}
+                maxLength={2000}
+                placeholder={t("chatPlaceholder")}
+                aria-label={t("chatTitle")}
+                className="w-full resize-none rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground placeholder:text-muted/70 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={isSendingFollowUp || !followUpInput.trim()}
+                className="btn-agri btn-agri-primary flex shrink-0 items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 sm:h-[68px]"
+              >
+                <span>{isSendingFollowUp ? t("chatSending") : t("chatSend")}</span>
+                <svg
+                  aria-hidden="true"
+                  className="h-4 w-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M22 2 11 13" />
+                  <path d="m22 2-7 20-4-9-9-4Z" />
+                </svg>
+              </button>
+            </div>
+            <p className="text-[11px] text-muted">{t("chatHint")}</p>
+          </form>
+        )}
       </section>
 
       <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2 sm:gap-5">

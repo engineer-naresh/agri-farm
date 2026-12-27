@@ -18,6 +18,7 @@ erDiagram
   crops ||--o{ ai_requests : "subject_of"
   ai_requests ||--o{ ai_request_images : "attaches"
   ai_requests ||--o| ai_responses : "receives"
+  ai_requests ||--o{ ai_messages : "continues"
   users ||--o{ bookings : "books (farmer_id)"
   users ||--o{ bookings : "assigned (technician_id)"
   ai_requests ||--o{ bookings : "optional (ai_request_id)"
@@ -60,6 +61,7 @@ erDiagram
 | `users` | `ai_requests` | `farmer_id` (`ON DELETE CASCADE`) | A user can create many AI requests; each request references one farmer user. |
 | `crops` | `ai_requests` | `crop_id` (`ON DELETE RESTRICT`) | A crop can be referenced by many AI requests; each request references one crop. |
 | `ai_requests` | `ai_request_images` | `ai_request_id` (`ON DELETE CASCADE`) | An AI request can have many images; each image belongs to one request. |
+| `ai_requests` | `ai_messages` | `ai_request_id` (`ON DELETE CASCADE`) | An AI request can have follow-up conversation turns (`FARMER`/`AI`) capped by `AI_MAX_FOLLOW_UP_MESSAGES` (default `2`). |
 | `users` | `bookings` | `farmer_id` (`ON DELETE RESTRICT`) | A user can be referenced by many bookings as the farmer (`farmer_id`); each booking references one farmer user. |
 | `users` | `bookings` | `technician_id` (`ON DELETE RESTRICT`) | A user can be referenced by many bookings as the technician (`technician_id`); each booking references one technician user. |
 | `ai_requests` | `bookings` | `ai_request_id` (`ON DELETE SET NULL`, nullable) | An AI request can be referenced by many bookings; each booking may reference one request through the optional `ai_request_id`. |
@@ -143,3 +145,4 @@ See [../changes/two-hop-payment-verification/design.md](../changes/two-hop-payme
 - **Altered `technician_profiles` (`202612270001`)**: add required-at-KYC payout account fields (`payout_method`, `payout_account_name`, `payout_account_number`, optional `payout_bank_name`, optional `payout_qr_*` + transitional `payout_qr_file_data`).
 - **Altered `payments` (`202612270001`, Hop 1: Farmer -> Admin)**: add `commission_percent_snapshot`, `admin_commission_amount`, `technician_payout_amount` (`payments_split_chk`: `admin_commission_amount + technician_payout_amount = amount`), screenshot fields (`screenshot_*` + transitional `screenshot_file_data`), `reviewed_by`, `reviewed_at`, `rejection_reason`, and replace `payments_one_success_uq` with `payments_one_confirmed_uq` (`WHERE status IN ('ADMIN_CONFIRMED', 'SUCCESS')`).
 - **New table `payment_payouts` (`202612270001` & `202612270002`, Hop 2: Admin -> Technician)**: `payment_id` FK -> `payments.id`, `booking_id` FK -> `bookings.id`, `technician_id` FK -> `users.id`, `amount`, `currency`, `payout_method`, `reference_id`, recipient snapshot columns (`recipient_account_name`, `recipient_account_number`, `recipient_bank_name`), screenshot fields (`screenshot_*` + transitional `screenshot_file_data`), `status` (`payout_status`), `sent_by` FK -> `users.id`, `sent_at`, `tech_verified_at`, `dispute_reason`, plus `payouts_one_confirmed_uq` (`UNIQUE (payment_id) WHERE status = 'TECH_CONFIRMED'`).
+- **New table `ai_messages` (`202612270003`)**: `id` UUID PK, `ai_request_id` FK -> `ai_requests.id` (`ON DELETE CASCADE`), `sender` VARCHAR(16) CHECK (`'FARMER'`, `'AI'`), `content` TEXT, `created_at` TIMESTAMPTZ, with index `ai_messages_request_idx` on `(ai_request_id, created_at ASC)` for persisted multi-turn follow-up conversations (default max `2` farmer follow-up turns per diagnosis).
