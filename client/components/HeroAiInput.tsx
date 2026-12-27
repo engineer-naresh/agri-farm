@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
   type CropCatalogApiItem,
@@ -42,6 +43,8 @@ function getCategoryLabel(
 }
 
 export function HeroAiInput() {
+  const t = useTranslations("heroAi");
+  const tc = useTranslations("common");
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<SelectedImage[]>([]);
@@ -78,7 +81,7 @@ export function HeroAiInput() {
       .catch(() => {
         if (!active) return;
         setCropOptions([]);
-        setCategoriesError("Failed to load categories. Please try again.");
+        setCategoriesError(t("categoriesError"));
       })
       .finally(() => {
         if (!active) return;
@@ -88,7 +91,7 @@ export function HeroAiInput() {
     return () => {
       active = false;
     };
-  }, [categoryReloadKey]);
+  }, [categoryReloadKey, t]);
 
   const cropItems = cropOptions.filter((item) => item.subjectType === "CROP");
   const animalItems = cropOptions.filter(
@@ -105,7 +108,7 @@ export function HeroAiInput() {
     const remainingSlots = MAX_IMAGES - images.length;
 
     if (remainingSlots <= 0) {
-      setError(`You can upload up to ${MAX_IMAGES} images per diagnosis.`);
+      setError(t("errMaxImages", { max: MAX_IMAGES }));
       event.target.value = "";
       return;
     }
@@ -115,15 +118,15 @@ export function HeroAiInput() {
 
     for (const file of incoming) {
       if (!ALLOWED_MIME_TYPES.has(file.type)) {
-        rejectedMessages.push(`${file.name}: only PNG and JPEG images are allowed.`);
+        rejectedMessages.push(t("errOnlyPngJpeg", { name: file.name }));
         continue;
       }
       if (file.size > MAX_FILE_SIZE_BYTES) {
-        rejectedMessages.push(`${file.name}: exceeds 10 MB limit.`);
+        rejectedMessages.push(t("errFileTooLarge", { name: file.name }));
         continue;
       }
       if (accepted.length >= remainingSlots) {
-        rejectedMessages.push(`Maximum ${MAX_IMAGES} images allowed.`);
+        rejectedMessages.push(t("errMaxImages", { max: MAX_IMAGES }));
         break;
       }
       accepted.push({
@@ -157,16 +160,16 @@ export function HeroAiInput() {
     setError(null);
 
     if (images.length === 0) {
-      setError("Please upload at least 1 PNG or JPEG photo.");
+      setError(t("errAtLeastOnePhoto"));
       return;
     }
     if (!category) {
-      setError("Please select a crop or animal category.");
+      setError(t("errSelectCategory"));
       return;
     }
     const trimmed = description.trim();
     if (!trimmed) {
-      setError("Please describe the problem you are seeing.");
+      setError(t("errEnterDescription"));
       return;
     }
 
@@ -206,10 +209,10 @@ export function HeroAiInput() {
       <div className="mb-4 flex items-center justify-between">
         <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
           <span className="h-2 w-2 rounded-full bg-accent" />
-          AI Input
+          {t("heading")}
         </span>
         <span className="rounded-full border border-accent/25 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
-          {images.length}/{MAX_IMAGES} photos
+          {t("photosCount", { count: images.length, max: MAX_IMAGES })}
         </span>
       </div>
 
@@ -245,11 +248,11 @@ export function HeroAiInput() {
               <line x1="12" x2="12" y1="3" y2="15" />
             </svg>
             <span>
-              {images.length > 0 ? "Add more photos" : "Image Upload"}
+              {images.length > 0 ? t("uploadMore") : t("uploadButton")}
             </span>
           </button>
           <p className="mt-1.5 text-center text-xs text-muted">
-            PNG or JPEG only, up to {MAX_IMAGES} images (max 10 MB each).
+            {t("uploadHint", { max: MAX_IMAGES })}
           </p>
 
           {images.length > 0 && (
@@ -269,7 +272,7 @@ export function HeroAiInput() {
                   <button
                     type="button"
                     onClick={() => handleRemoveImage(img.id)}
-                    aria-label={`Remove ${img.file.name}`}
+                    aria-label={t("removePhoto", { name: img.file.name })}
                     className="btn-agri absolute right-1 top-1 flex h-5 w-5 items-center justify-center bg-foreground/85 text-xs text-white hover:bg-foreground"
                   >
                     ×
@@ -286,7 +289,7 @@ export function HeroAiInput() {
             htmlFor="diagnosis-category"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            Category
+            {t("categoryLabel")}
           </label>
           <div className="relative">
             <select
@@ -301,13 +304,13 @@ export function HeroAiInput() {
             >
               <option value="">
                 {isLoadingCategories
-                  ? "Loading categories..."
+                  ? t("loadingCategories")
                   : cropOptions.length === 0
-                    ? "No categories available"
-                    : "Select crop or animal category"}
+                    ? t("noCategories")
+                    : t("selectCategory")}
               </option>
               {cropItems.length > 0 && (
-                <optgroup label="Crops">
+                <optgroup label={t("cropsGroup")}>
                   {cropItems.map((option) => (
                     <option
                       key={option.id}
@@ -319,7 +322,7 @@ export function HeroAiInput() {
                 </optgroup>
               )}
               {animalItems.length > 0 && (
-                <optgroup label="Animals">
+                <optgroup label={t("animalsGroup")}>
                   {animalItems.map((option) => (
                     <option
                       key={option.id}
@@ -356,7 +359,7 @@ export function HeroAiInput() {
                 }}
                 className="font-semibold text-primary hover:underline"
               >
-                Retry
+                {tc("retry")}
               </button>
             </div>
           )}
@@ -368,7 +371,7 @@ export function HeroAiInput() {
             htmlFor="diagnosis-description"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            Description
+            {t("descriptionLabel")}
           </label>
           <textarea
             id="diagnosis-description"
@@ -378,7 +381,7 @@ export function HeroAiInput() {
               setDescription(e.target.value);
               setError(null);
             }}
-            placeholder="Describe spots, yellowing leaves, pests, or animal symptoms..."
+            placeholder={t("descriptionPlaceholder")}
             className="w-full resize-none rounded-2xl border border-border bg-surface-solid/90 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/70 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
         </div>
@@ -397,7 +400,7 @@ export function HeroAiInput() {
           disabled={isRedirecting}
           className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          <span>{isRedirecting ? "Continuing..." : "Get Answer"}</span>
+          <span>{isRedirecting ? t("submitting") : t("submitButton")}</span>
           <svg
             aria-hidden="true"
             className="h-4 w-4"
@@ -414,11 +417,11 @@ export function HeroAiInput() {
         </button>
 
         <p className="text-center text-[11px] leading-relaxed text-muted">
-          AI guidance is informational only. New users are redirected to{" "}
+          {t("disclaimerPrefix")}{" "}
           <Link href="/signup" className="font-semibold text-primary hover:underline">
-            Sign Up
+            {t("disclaimerLink")}
           </Link>{" "}
-          before viewing results.
+          {t("disclaimerSuffix")}
         </p>
       </form>
     </div>

@@ -1085,6 +1085,7 @@ export function fetchCropCatalog(): Promise<{ crops: CropCatalogApiItem[] }> {
 export function createAiRequestApi(payload: {
   cropCode: string;
   description: string;
+  language?: "ne" | "en";
   images: Array<{ name: string; dataUrl: string }>;
 }): Promise<{
   id: string;

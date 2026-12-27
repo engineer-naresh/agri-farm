@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   AdminTechApiItem,
@@ -11,13 +12,6 @@ import {
 } from "@/lib/api";
 
 type AdminTechStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED";
-
-const STATUS_TABS: Array<{ key: AdminTechStatus; label: string }> = [
-  { key: "PENDING", label: "Pending" },
-  { key: "APPROVED", label: "Approved" },
-  { key: "REJECTED", label: "Rejected" },
-  { key: "SUSPENDED", label: "Suspended" },
-];
 
 const STATUS_BADGE: Record<AdminTechStatus, string> = {
   PENDING: "border-amber-300 bg-amber-50 text-amber-800",
@@ -33,7 +27,15 @@ function formatBytes(bytes: number | null): string {
 }
 
 export function AdminVerificationView() {
+  const t = useTranslations("adminVerification");
   const [activeTab, setActiveTab] = useState<AdminTechStatus>("PENDING");
+
+  const statusTabs: Array<{ key: AdminTechStatus; label: string }> = [
+    { key: "PENDING", label: t("tabPending") },
+    { key: "APPROVED", label: t("tabApproved") },
+    { key: "REJECTED", label: t("tabRejected") },
+    { key: "SUSPENDED", label: t("tabSuspended") },
+  ];
   const [technicians, setTechnicians] = useState<AdminTechApiItem[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({
     PENDING: 0,
@@ -94,7 +96,7 @@ export function AdminVerificationView() {
       setPreviewError(
         err instanceof ApiError
           ? err.message
-          : "Could not load document preview."
+          : t("errPreview")
       );
     } finally {
       setPreviewLoadingId(null);
@@ -113,14 +115,14 @@ export function AdminVerificationView() {
       .catch((err: unknown) => {
         if (!active) return;
         setError(
-          err instanceof ApiError ? err.message : "Failed to load technicians."
+          err instanceof ApiError ? err.message : t("errLoad")
         );
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [activeTab, reloadKey]);
+  }, [activeTab, reloadKey, t]);
 
   const selectedTech =
     technicians.find((t) => t.id === selectedId) ?? technicians[0] ?? null;
@@ -138,7 +140,9 @@ export function AdminVerificationView() {
       !trimmedReason
     ) {
       setError(
-        `A reason is required to ${nextStatus === "REJECTED" ? "reject" : "suspend"} a technician.`
+        t("errReasonRequired", {
+          action: nextStatus === "REJECTED" ? t("reject") : t("suspend"),
+        })
       );
       return;
     }
@@ -152,35 +156,46 @@ export function AdminVerificationView() {
       setReason("");
       setSelectedId(null);
       setFeedback(
-        `${selectedTech.name} moved to ${nextStatus}. Notification created and logged in admin_action_logs.`
+        t("decisionFeedback", {
+          name: selectedTech.name,
+          status:
+            nextStatus === "APPROVED"
+              ? t("tabApproved")
+              : nextStatus === "REJECTED"
+                ? t("tabRejected")
+                : t("tabSuspended"),
+        })
       );
       setLoading(true);
       setReloadKey((k) => k + 1);
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to update status."
+        err instanceof ApiError ? err.message : t("errUpdate")
       );
     }
   }
+
+  const activeTabLabel =
+    statusTabs.find((st) => st.key === activeTab)?.label ?? activeTab;
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Technician Verification
+          {t("title")}
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Live records from Supabase <code className="font-mono text-xs">technician_profiles</code> and private <code className="font-mono text-xs">technician_documents</code>.
+          {t("subtitle")}
         </p>
       </div>
 
       {/* 4 Status Tabs */}
       <div
         role="tablist"
-        aria-label="Technician verification status"
+        aria-label={t("tabsLabel")}
         className="flex flex-wrap gap-2.5"
       >
-        {STATUS_TABS.map((tab) => {
+        {statusTabs.map((tab) => {
           const isActive = activeTab === tab.key;
           return (
             <button
@@ -230,9 +245,7 @@ export function AdminVerificationView() {
         <div className="h-64 animate-pulse rounded-3xl bg-surface-tint" />
       ) : technicians.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center text-sm text-muted">
-          No technicians in{" "}
-          <span className="font-semibold text-foreground">{activeTab}</span>{" "}
-          status in Supabase.
+          {t("emptyState", { status: activeTabLabel })}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[290px_1fr]">
@@ -260,8 +273,8 @@ export function AdminVerificationView() {
                     {tech.specialization}
                   </p>
                   <p className="mt-1 text-xs text-muted">
-                    {tech.district || "—"} · {tech.experienceYears} yrs ·{" "}
-                    {tech.documents.length} docs
+                    {tech.district || "—"} · {tech.experienceYears} {t("yrs")} ·{" "}
+                    {tech.documents.length} {t("docs")}
                   </p>
                 </button>
               );
@@ -286,25 +299,25 @@ export function AdminVerificationView() {
 
               <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                 <div className="rounded-2xl border border-border bg-background/60 p-3.5">
-                  <dt className="text-xs font-semibold text-muted">Specialization</dt>
+                  <dt className="text-xs font-semibold text-muted">{t("labelSpec")}</dt>
                   <dd className="mt-0.5 font-semibold text-foreground">
                     {selectedTech.specialization}
                   </dd>
                 </div>
                 <div className="rounded-2xl border border-border bg-background/60 p-3.5">
-                  <dt className="text-xs font-semibold text-muted">Experience</dt>
+                  <dt className="text-xs font-semibold text-muted">{t("labelExp")}</dt>
                   <dd className="mt-0.5 font-semibold text-foreground">
-                    {selectedTech.experienceYears} years
+                    {t("expYears", { count: selectedTech.experienceYears })}
                   </dd>
                 </div>
                 <div className="rounded-2xl border border-border bg-background/60 p-3.5">
-                  <dt className="text-xs font-semibold text-muted">Consultation Fee</dt>
+                  <dt className="text-xs font-semibold text-muted">{t("labelFee")}</dt>
                   <dd className="mt-0.5 font-semibold text-foreground">
                     Rs {selectedTech.consultationFee}
                   </dd>
                 </div>
                 <div className="rounded-2xl border border-border bg-background/60 p-3.5">
-                  <dt className="text-xs font-semibold text-muted">Location</dt>
+                  <dt className="text-xs font-semibold text-muted">{t("labelLocation")}</dt>
                   <dd className="mt-0.5 font-semibold text-foreground">
                     {selectedTech.district || "—"}
                     {selectedTech.province ? `, ${selectedTech.province}` : ""}
@@ -314,17 +327,17 @@ export function AdminVerificationView() {
 
               {selectedTech.lastReason && (
                 <div className="rounded-2xl border border-border bg-surface-tint/50 px-4 py-3 text-xs text-muted">
-                  <span className="font-semibold text-foreground">Last Note:</span>{" "}
+                  <span className="font-semibold text-foreground">{t("lastNote")}</span>{" "}
                   {selectedTech.lastReason}
                 </div>
               )}
 
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">
-                  Private Verification Documents
+                  {t("docsHeading")}
                 </h3>
                 {selectedTech.documents.length === 0 ? (
-                  <p className="text-xs text-muted">No documents uploaded yet.</p>
+                  <p className="text-xs text-muted">{t("noDocs")}</p>
                 ) : (
                   <ul className="space-y-2">
                     {selectedTech.documents.map((doc) => {
@@ -343,7 +356,7 @@ export function AdminVerificationView() {
                               {doc.name}
                             </p>
                             <p className="mt-0.5 text-muted">
-                              {doc.docType} · {isPdf ? "PDF" : "Image"} ·{" "}
+                              {doc.docType} · {isPdf ? "PDF" : t("image")} ·{" "}
                               {formatBytes(doc.sizeBytes)}
                             </p>
                           </div>
@@ -359,8 +372,8 @@ export function AdminVerificationView() {
                                 className="btn-agri btn-agri-primary px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-65"
                               >
                                 {previewLoadingId === doc.id
-                                  ? "Loading..."
-                                  : "View Document"}
+                                  ? t("loading")
+                                  : t("viewDocument")}
                               </button>
                               <a
                                 href={directUrl}
@@ -368,12 +381,12 @@ export function AdminVerificationView() {
                                 rel="noopener noreferrer"
                                 className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint px-3 py-1.5 text-xs font-semibold text-primary hover:border-primary/50"
                               >
-                                Open Tab
+                                {t("openTab")}
                               </a>
                             </div>
                           ) : (
                             <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 font-semibold text-amber-800">
-                              Preview unavailable — ask technician to re-upload
+                              {t("previewUnavailable")}
                             </span>
                           )}
                         </li>
@@ -396,7 +409,7 @@ export function AdminVerificationView() {
                   htmlFor="admin-decision-reason"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Reason (required for Reject and Suspend)
+                  {t("reasonLabel")}
                 </label>
                 <textarea
                   id="admin-decision-reason"
@@ -406,7 +419,7 @@ export function AdminVerificationView() {
                     setReason(e.target.value);
                     setError(null);
                   }}
-                  placeholder="Enter verification note or reason for rejection/suspension..."
+                  placeholder={t("reasonPlaceholder")}
                   className="w-full resize-none rounded-2xl border border-border bg-background/80 px-4 py-2.5 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
                 />
               </div>
@@ -427,7 +440,7 @@ export function AdminVerificationView() {
                     onClick={() => applyDecision("APPROVED")}
                     className="btn-agri btn-agri-primary px-6 py-2.5 text-sm font-semibold text-white"
                   >
-                    Approve
+                    {t("approve")}
                   </button>
                 )}
 
@@ -437,7 +450,7 @@ export function AdminVerificationView() {
                     onClick={() => applyDecision("REJECTED")}
                     className="btn-agri btn-agri-outline border-2 border-red-200 bg-surface-solid px-6 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50"
                   >
-                    Reject
+                    {t("reject")}
                   </button>
                 )}
 
@@ -447,7 +460,7 @@ export function AdminVerificationView() {
                     onClick={() => applyDecision("SUSPENDED")}
                     className="btn-agri btn-agri-outline border-2 border-orange-300 bg-surface-solid px-6 py-2.5 text-sm font-semibold text-orange-800 hover:bg-orange-50"
                   >
-                    Suspend
+                    {t("suspend")}
                   </button>
                 )}
               </div>
@@ -474,7 +487,7 @@ export function AdminVerificationView() {
                   {previewDoc.name}
                 </h2>
                 <p className="text-xs text-muted">
-                  Private Admin Preview · {previewDoc.mimeType}
+                  {t("privatePreview")} · {previewDoc.mimeType}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -483,7 +496,7 @@ export function AdminVerificationView() {
                   download={previewDoc.name}
                   className="btn-agri btn-agri-outline border border-border bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-surface-tint hover:text-primary"
                 >
-                  Download
+                  {t("download")}
                 </a>
                 <a
                   href={previewDoc.directUrl}
@@ -491,14 +504,14 @@ export function AdminVerificationView() {
                   rel="noopener noreferrer"
                   className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint px-3.5 py-1.5 text-xs font-semibold text-primary hover:border-primary/50"
                 >
-                  Open in New Tab
+                  {t("openInNewTab")}
                 </a>
                 <button
                   type="button"
                   onClick={closePreview}
                   className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
                 >
-                  Close
+                  {t("close")}
                 </button>
               </div>
             </div>

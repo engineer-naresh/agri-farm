@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { SignupForm } from "@/components/SignupForm";
 
 export const metadata: Metadata = {
@@ -23,7 +25,10 @@ function SignupFormFallback() {
   );
 }
 
-export default function SignupPage() {
+export default async function SignupPage() {
+  const t = await getTranslations("signup");
+  const tc = await getTranslations("common");
+
   return (
     <div className="agri-contour-bg flex min-h-screen flex-col items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
       <div className="w-full max-w-5xl">
@@ -54,12 +59,15 @@ export default function SignupPage() {
             </span>
           </Link>
 
-          <Link
-            href="/"
-            className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-4 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
-          >
-            ← Back to Home
-          </Link>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
+            <Link
+              href="/"
+              className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-4 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
+            >
+              ← {tc("backToHome")}
+            </Link>
+          </div>
         </div>
 
         {/* Split Card: Left Crop Image, Right Create Account Form */}
@@ -77,10 +85,10 @@ export default function SignupPage() {
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#123320]/75 via-[#123320]/20 to-transparent" />
             <div className="absolute inset-x-0 bottom-0 p-6 text-white">
               <p className="text-xs font-semibold uppercase tracking-widest text-emerald-200">
-                Agro Clinic · Nepal
+                {t("sideLabel")}
               </p>
               <p className="mt-1.5 text-lg font-bold leading-snug sm:text-xl">
-                Trusted AI guidance &amp; verified agricultural technicians in one place.
+                {t("sideTitle")}
               </p>
             </div>
           </div>

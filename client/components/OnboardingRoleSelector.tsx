@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   PENDING_SIGNUP_KEY,
@@ -95,6 +96,7 @@ const ROLE_OPTIONS: Array<{
 ];
 
 export function OnboardingRoleSelector() {
+  const t = useTranslations("onboarding");
   const router = useRouter();
   const rawSignup = useSyncExternalStore(
     subscribeStorage,
@@ -137,7 +139,7 @@ export function OnboardingRoleSelector() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Could not save role. Please make sure you are signed in."
+          : t("errSaveRole")
       );
     }
   }
@@ -148,17 +150,17 @@ export function OnboardingRoleSelector() {
       <div className="mb-8 text-center">
         <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          Step 3 of 3 · Choose your role
+          {t("stepBadge")}
         </span>
         <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          How will you use AgriFarm?
+          {t("title")}
         </h1>
         <p className="mt-1.5 text-sm text-muted">
-          Select whether you are joining as a Farmer or a Technician.
+          {t("subtitle")}
           {pendingSignup?.email && (
             <>
               {" "}
-              Signed in as{" "}
+              {t("signedInAs")}{" "}
               <span className="font-semibold text-primary">
                 {pendingSignup.email}
               </span>
@@ -168,10 +170,10 @@ export function OnboardingRoleSelector() {
         </p>
       </div>
 
-      {/* Role Cards Grid (matches wireframe 2-card split) */}
+      {/* Role Cards Grid */}
       <div
         role="radiogroup"
-        aria-label="Account role selection"
+        aria-label={t("roleGroupLabel")}
         className="grid w-full max-w-3xl grid-cols-1 gap-5 sm:grid-cols-2 sm:gap-6"
       >
         {ROLE_OPTIONS.map((option) => {
@@ -221,20 +223,20 @@ export function OnboardingRoleSelector() {
               </span>
 
               <h2 className="mt-5 text-xl font-bold tracking-tight text-foreground">
-                {option.title}
+                {option.role === "FARMER" ? t("farmerTitle") : t("technicianTitle")}
               </h2>
               <p className="mt-2 max-w-[230px] text-sm leading-relaxed text-muted">
-                {option.description}
+                {option.role === "FARMER" ? t("farmerDesc") : t("technicianDesc")}
               </p>
 
               {option.badge && (
                 <span className="mt-4 inline-flex items-center rounded-full border border-accent/30 bg-surface-tint px-3 py-0.5 text-[11px] font-semibold text-primary">
-                  {option.badge}
+                  {t("farmerBadge")}
                 </span>
               )}
               {option.role === "TECHNICIAN" && (
                 <span className="mt-4 inline-flex items-center rounded-full border border-harvest/35 bg-amber-50 px-3 py-0.5 text-[11px] font-semibold text-amber-800">
-                  KYC Verification Required
+                  {t("technicianBadge")}
                 </span>
               )}
             </button>
@@ -262,8 +264,10 @@ export function OnboardingRoleSelector() {
           <span className="inline-flex flex-1 items-center justify-center gap-2 sm:flex-none">
             <span>
               {isContinuing
-                ? "Opening dashboard..."
-                : `Continue as ${selectedRole === "FARMER" ? "Farmer" : "Technician"}`}
+                ? t("opening")
+                : selectedRole === "FARMER"
+                  ? t("continueAsFarmer")
+                  : t("continueAsTechnician")}
             </span>
             <svg
               aria-hidden="true"
@@ -280,7 +284,7 @@ export function OnboardingRoleSelector() {
             </svg>
           </span>
           <span className="inline-flex items-center justify-center rounded-full border border-white/30 bg-white/15 px-3 py-0.5 text-xs font-semibold text-emerald-50 backdrop-blur-xs">
-            {selectedRole === "FARMER" ? "Default" : "Pending KYC"}
+            {selectedRole === "FARMER" ? t("farmerBadge") : t("pendingKyc")}
           </span>
         </button>
       </div>

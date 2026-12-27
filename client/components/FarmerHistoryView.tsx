@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   AiRequestApiItem,
@@ -32,88 +33,90 @@ function formatDate(iso?: string | null): string {
   return `${year}/${month}/${day}`;
 }
 
-function statusPillForDiagnosis(status: string): {
-  label: string;
-  className: string;
-} {
-  switch (status) {
-    case "RESOLVED":
-    case "APPROVED":
-      return {
-        label: "Approved",
-        className: "border-emerald-300 bg-emerald-50 text-emerald-800",
-      };
-    case "BOOKED":
-      return {
-        label: "Booked",
-        className: "border-primary/30 bg-surface-tint text-primary",
-      };
-    case "TECHNICIAN_RECOMMENDED":
-      return {
-        label: "Tech Rec.",
-        className: "border-orange-300 bg-orange-50 text-orange-800",
-      };
-    case "FAILED":
-      return {
-        label: "Failed",
-        className: "border-red-200 bg-red-50 text-red-700",
-      };
-    default:
-      return {
-        label: "AI Ready",
-        className: "border-border bg-background text-muted",
-      };
-  }
-}
-
-function statusPillForBooking(status: string): {
-  label: string;
-  className: string;
-} {
-  switch (status) {
-    case "COMPLETED":
-      return {
-        label: "Completed",
-        className: "border-emerald-300 bg-emerald-50 text-emerald-800",
-      };
-    case "CONFIRMED":
-    case "IN_PROGRESS":
-      return {
-        label: "Active",
-        className: "border-primary/30 bg-surface-tint text-primary",
-      };
-    case "ACCEPTED_AWAITING_ADVANCE":
-      return {
-        label: "Pay 20%",
-        className: "border-amber-300 bg-amber-50 text-amber-800",
-      };
-    case "REJECTED":
-    case "CANCELLED":
-      return {
-        label: status === "REJECTED" ? "Rejected" : "Cancelled",
-        className: "border-red-200 bg-red-50 text-red-700",
-      };
-    default:
-      return {
-        label: "Pending",
-        className: "border-amber-300 bg-amber-50 text-amber-800",
-      };
-  }
-}
-
-const TABS: Array<{ key: HistoryTab; label: string }> = [
-  { key: "ai", label: "AI Answers" },
-  { key: "consultations", label: "Consultations" },
-  { key: "payments", label: "Payments" },
-];
-
 export function FarmerHistoryView() {
+  const t = useTranslations("farmerHistory");
+  const tc = useTranslations("common");
   const [activeTab, setActiveTab] = useState<HistoryTab>("ai");
   const [searchQuery, setSearchQuery] = useState("");
   const [diagnoses, setDiagnoses] = useState<AiRequestApiItem[]>([]);
   const [bookings, setBookings] = useState<BookingApiItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const tabs: Array<{ key: HistoryTab; label: string }> = [
+    { key: "ai", label: t("tabAi") },
+    { key: "consultations", label: t("tabConsultations") },
+    { key: "payments", label: t("tabPayments") },
+  ];
+
+  function statusPillForDiagnosis(status: string): {
+    label: string;
+    className: string;
+  } {
+    switch (status) {
+      case "RESOLVED":
+      case "APPROVED":
+        return {
+          label: t("status.approved"),
+          className: "border-emerald-300 bg-emerald-50 text-emerald-800",
+        };
+      case "BOOKED":
+        return {
+          label: t("status.booked"),
+          className: "border-primary/30 bg-surface-tint text-primary",
+        };
+      case "TECHNICIAN_RECOMMENDED":
+        return {
+          label: t("status.techRec"),
+          className: "border-orange-300 bg-orange-50 text-orange-800",
+        };
+      case "FAILED":
+        return {
+          label: t("status.failed"),
+          className: "border-red-200 bg-red-50 text-red-700",
+        };
+      default:
+        return {
+          label: t("status.aiReady"),
+          className: "border-border bg-background text-muted",
+        };
+    }
+  }
+
+  function statusPillForBooking(status: string): {
+    label: string;
+    className: string;
+  } {
+    switch (status) {
+      case "COMPLETED":
+        return {
+          label: t("status.completed"),
+          className: "border-emerald-300 bg-emerald-50 text-emerald-800",
+        };
+      case "CONFIRMED":
+      case "IN_PROGRESS":
+        return {
+          label: t("status.active"),
+          className: "border-primary/30 bg-surface-tint text-primary",
+        };
+      case "ACCEPTED_AWAITING_ADVANCE":
+        return {
+          label: t("status.pay20"),
+          className: "border-amber-300 bg-amber-50 text-amber-800",
+        };
+      case "REJECTED":
+      case "CANCELLED":
+        return {
+          label: status === "REJECTED" ? t("status.rejected") : t("status.cancelled"),
+          className: "border-red-200 bg-red-50 text-red-700",
+        };
+      default:
+        return {
+          label: t("status.pending"),
+          className: "border-amber-300 bg-amber-50 text-amber-800",
+        };
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -128,7 +131,7 @@ export function FarmerHistoryView() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "Failed to load history from database."
+            : t("errLoad")
         );
       })
       .finally(() => {
@@ -137,7 +140,7 @@ export function FarmerHistoryView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   let rows: HistoryRow[] = [];
 
@@ -160,8 +163,8 @@ export function FarmerHistoryView() {
       return {
         id: b.id,
         date: formatDate(b.createdAt),
-        crop: b.technicianSpecialization || "Consultation",
-        problem: b.farmerNote || `Session with ${b.technicianName}`,
+        crop: b.technicianSpecialization || t("tabConsultations"),
+        problem: b.farmerNote || b.technicianName,
         statusLabel: pill.label,
         statusClass: pill.className,
         actionHref: "/dashboard/farmer/bookings",
@@ -174,8 +177,8 @@ export function FarmerHistoryView() {
         id: `${b.id}-adv`,
         date: formatDate(b.createdAt),
         crop: b.technicianName,
-        problem: `Advance (20%) · NPR ${b.advanceAmount}`,
-        statusLabel: b.advancePaid ? "Paid" : "Pending",
+        problem: t("advancePayment", { amount: b.advanceAmount }),
+        statusLabel: b.advancePaid ? t("paid") : t("pending"),
         statusClass: b.advancePaid
           ? "border-emerald-300 bg-emerald-50 text-emerald-800"
           : "border-amber-300 bg-amber-50 text-amber-800",
@@ -186,8 +189,8 @@ export function FarmerHistoryView() {
           id: `${b.id}-fin`,
           date: formatDate(b.createdAt),
           crop: b.technicianName,
-          problem: `Final (80%) · NPR ${b.finalAmount}`,
-          statusLabel: b.finalPaid ? "Paid" : "Pending",
+          problem: t("finalPayment", { amount: b.finalAmount }),
+          statusLabel: b.finalPaid ? t("paid") : t("pending"),
           statusClass: b.finalPaid
             ? "border-emerald-300 bg-emerald-50 text-emerald-800"
             : "border-amber-300 bg-amber-50 text-amber-800",
@@ -209,22 +212,29 @@ export function FarmerHistoryView() {
       )
     : rows;
 
+  const activeTabLabel =
+    activeTab === "ai"
+      ? t("tabAi")
+      : activeTab === "consultations"
+        ? t("tabConsultations")
+        : t("tabPayments");
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-            History
+            {t("title")}
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Review your saved AI answers, technician consultations, and payments.
+            {t("subtitle")}
           </p>
         </div>
         <Link
           href="/dashboard/farmer"
           className="btn-agri btn-agri-primary px-5 py-2.5 text-xs font-semibold text-white"
         >
-          + New Diagnosis
+          {t("newDiagnosis")}
         </Link>
       </div>
 
@@ -253,8 +263,8 @@ export function FarmerHistoryView() {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by crop, problem, or status..."
-            aria-label="Search history"
+            placeholder={t("searchPlaceholder")}
+            aria-label={t("searchLabel")}
             className="w-full rounded-full border border-border bg-surface-solid/95 py-3 pl-11 pr-4 text-sm text-foreground placeholder:text-muted/70 shadow-xs outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
         </div>
@@ -262,10 +272,10 @@ export function FarmerHistoryView() {
 
       <div
         role="tablist"
-        aria-label="History categories"
+        aria-label={t("tabsLabel")}
         className="grid grid-cols-1 gap-3 sm:grid-cols-3"
       >
-        {TABS.map((tab) => {
+        {tabs.map((tab) => {
           const isActive = activeTab === tab.key;
           return (
             <button
@@ -288,20 +298,20 @@ export function FarmerHistoryView() {
 
       <div className="overflow-hidden rounded-3xl border border-border bg-surface-solid/90 shadow-xs">
         {loading ? (
-          <div className="p-8 text-center text-sm text-muted">Loading history...</div>
+          <div className="p-8 text-center text-sm text-muted">{t("loading")}</div>
         ) : filteredRows.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-semibold text-foreground">
-              No {activeTab === "ai" ? "AI answers" : activeTab} found yet
+              {t("emptyTitle", { tab: activeTabLabel })}
             </p>
             <p className="mt-1 text-xs text-muted">
               {trimmedQuery
-                ? "Try clearing your search filter."
+                ? t("emptySearch")
                 : activeTab === "ai"
-                  ? "Upload crop or animal photos from your dashboard to see saved AI answers here."
+                  ? t("emptyAi")
                   : activeTab === "consultations"
-                    ? "Book a verified technician to track consultations here."
-                    : "Advance (20%) and final (80%) payment records will appear here."}
+                    ? t("emptyConsultations")
+                    : t("emptyPayments")}
             </p>
           </div>
         ) : (
@@ -309,11 +319,11 @@ export function FarmerHistoryView() {
             <table className="w-full min-w-[600px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border bg-surface-tint/60 text-xs font-semibold uppercase tracking-wide text-muted">
-                  <th className="px-5 py-3.5">Date</th>
-                  <th className="px-5 py-3.5">Crop / Expert</th>
-                  <th className="px-5 py-3.5">Problem</th>
-                  <th className="px-5 py-3.5">Status</th>
-                  <th className="px-5 py-3.5 text-right">Action</th>
+                  <th className="px-5 py-3.5">{t("colDate")}</th>
+                  <th className="px-5 py-3.5">{t("colCrop")}</th>
+                  <th className="px-5 py-3.5">{t("colProblem")}</th>
+                  <th className="px-5 py-3.5">{t("colStatus")}</th>
+                  <th className="px-5 py-3.5 text-right">{t("colAction")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
@@ -343,7 +353,7 @@ export function FarmerHistoryView() {
                         href={row.actionHref}
                         className="btn-agri btn-agri-outline inline-flex items-center border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:border-primary/40 hover:bg-surface-tint"
                       >
-                        View
+                        {tc("view")}
                       </Link>
                     </td>
                   </tr>

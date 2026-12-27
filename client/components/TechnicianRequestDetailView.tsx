@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   ApiError,
@@ -26,6 +27,7 @@ export function TechnicianRequestDetailView({
 }: {
   requestId: string;
 }) {
+  const t = useTranslations("techRequestDetail");
   const router = useRouter();
   const [booking, setBooking] = useState<BookingApiItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -46,14 +48,14 @@ export function TechnicianRequestDetailView({
       .catch((err: unknown) => {
         if (!active) return;
         setError(
-          err instanceof ApiError ? err.message : "Failed to load booking."
+          err instanceof ApiError ? err.message : t("loadError")
         );
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [requestId]);
+  }, [requestId, t]);
 
   const bookingStatus = booking?.status;
   useEffect(() => {
@@ -93,7 +95,7 @@ export function TechnicianRequestDetailView({
       await acceptBookingApi(booking.id);
       setBooking({ ...booking, status: "ACCEPTED_AWAITING_ADVANCE" });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to accept.");
+      setError(err instanceof ApiError ? err.message : t("acceptError"));
     } finally {
       setBusy(false);
     }
@@ -108,7 +110,7 @@ export function TechnicianRequestDetailView({
       router.push("/dashboard/technician");
     } catch (err) {
       setBusy(false);
-      setError(err instanceof ApiError ? err.message : "Failed to reject.");
+      setError(err instanceof ApiError ? err.message : t("rejectError"));
     }
   }
 
@@ -120,13 +122,13 @@ export function TechnicianRequestDetailView({
     return (
       <div className="rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center">
         <h1 className="text-xl font-bold text-foreground">
-          Booking request not found
+          {t("notFound")}
         </h1>
         <Link
           href="/dashboard/technician"
           className="btn-agri btn-agri-primary mt-5 inline-flex px-6 py-3 text-sm font-semibold text-white"
         >
-          Back to Dashboard
+          {t("backToDashboard")}
         </Link>
       </div>
     );
@@ -143,13 +145,13 @@ export function TechnicianRequestDetailView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Booking Request
+          {t("title")}
         </h1>
         <Link
           href="/dashboard/technician"
           className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-2 text-xs font-semibold text-muted hover:text-primary"
         >
-          ← Back to Dashboard
+          ← {t("backToDashboard")}
         </Link>
       </div>
 
@@ -170,13 +172,13 @@ export function TechnicianRequestDetailView({
                     alt={activePhoto.name}
                     hasFile={activePhoto.hasFile}
                     className="h-72 w-full bg-surface-tint/40 object-contain sm:h-80"
-                    fallbackText="Image preview unavailable — submitted before image storage was enabled."
+                    fallbackText={t("previewUnavailable")}
                   />
                 </button>
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-foreground/65 to-transparent px-4 py-3 text-xs font-medium text-white">
                   <span className="truncate">{activePhoto.name}</span>
                   <span className="shrink-0 rounded-full bg-foreground/65 px-2.5 py-0.5">
-                    Photo {safeIdx + 1} of {photos.length}
+                    {t("photoOf", { current: safeIdx + 1, total: photos.length })}
                   </span>
                 </div>
               </div>
@@ -229,14 +231,14 @@ export function TechnicianRequestDetailView({
                           rel="noopener noreferrer"
                           className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint px-3.5 py-1.5 text-xs font-semibold text-primary"
                         >
-                          Open Tab
+                          {t("openTab")}
                         </a>
                         <button
                           type="button"
                           onClick={() => setZoomed(false)}
                           className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
                         >
-                          Close
+                          {t("close")}
                         </button>
                       </div>
                     </div>
@@ -255,10 +257,10 @@ export function TechnicianRequestDetailView({
           ) : (
             <div className="flex min-h-[260px] flex-col items-center justify-center rounded-3xl border border-dashed border-border bg-surface-tint/45 p-6 text-center">
               <p className="text-sm font-bold text-foreground">
-                No photos attached
+                {t("noPhotosTitle")}
               </p>
               <p className="mt-1 text-xs text-muted">
-                The farmer did not attach photos with this booking request.
+                {t("noPhotosDesc")}
               </p>
             </div>
           )}
@@ -268,39 +270,41 @@ export function TechnicianRequestDetailView({
           <section className="rounded-3xl border border-border bg-surface-solid/95 p-6 shadow-xs">
             <dl className="space-y-3 text-sm">
               <div>
-                <dt className="inline font-bold text-foreground">Farmer: </dt>
+                <dt className="inline font-bold text-foreground">{t("labelFarmer")} </dt>
                 <dd className="inline text-muted">
                   {booking.farmerName}, {booking.farmerDistrict}
                 </dd>
               </div>
               {booking.cropName && (
                 <div>
-                  <dt className="inline font-bold text-foreground">Crop / Animal: </dt>
+                  <dt className="inline font-bold text-foreground">{t("labelCrop")} </dt>
                   <dd className="inline font-semibold text-primary">
                     {booking.cropName}
                   </dd>
                 </div>
               )}
               <div>
-                <dt className="font-bold text-foreground">Description / Note:</dt>
+                <dt className="font-bold text-foreground">{t("labelNote")}</dt>
                 <dd className="mt-0.5 text-muted">
-                  {booking.farmerNote || "No extra note provided."}
+                  {booking.farmerNote || t("noExtraNote")}
                 </dd>
               </div>
               <div>
-                <dt className="inline font-bold text-foreground">Schedule: </dt>
+                <dt className="inline font-bold text-foreground">{t("labelSchedule")} </dt>
                 <dd className="inline text-muted">
                   {formatDate(booking.scheduledStartAt)}
                 </dd>
               </div>
               <div>
-                <dt className="inline font-bold text-foreground">Fee: </dt>
+                <dt className="inline font-bold text-foreground">{t("labelFee")} </dt>
                 <dd className="inline font-bold text-foreground">
                   Rs {booking.consultationFeeSnapshot}
                 </dd>
                 <p className="mt-0.5 text-xs text-muted">
-                  Advance 20%: Rs {booking.advanceAmount} · Final 80%: Rs{" "}
-                  {booking.finalAmount}
+                  {t("feeSplit", {
+                    advance: booking.advanceAmount,
+                    final: booking.finalAmount,
+                  })}
                 </p>
               </div>
             </dl>
@@ -316,14 +320,14 @@ export function TechnicianRequestDetailView({
             <div className="space-y-3">
               {booking.techHasPayoutAccount === false && (
                 <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-                  Add your receiving payout account in{" "}
+                  {t("payoutWarningPrefix")}{" "}
                   <Link
                     href="/dashboard/technician/profile"
                     className="font-bold underline"
                   >
-                    Profile &amp; Availability
+                    {t("payoutWarningLink")}
                   </Link>{" "}
-                  before accepting this booking.
+                  {t("payoutWarningSuffix")}
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
@@ -333,7 +337,7 @@ export function TechnicianRequestDetailView({
                   onClick={handleReject}
                   className="btn-agri btn-agri-outline border-2 border-border bg-surface-solid px-5 py-3.5 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
                 >
-                  Reject
+                  {t("reject")}
                 </button>
                 <button
                   type="button"
@@ -341,7 +345,7 @@ export function TechnicianRequestDetailView({
                   onClick={handleAccept}
                   className="btn-agri btn-agri-primary px-5 py-3.5 text-sm font-semibold text-white disabled:opacity-60"
                 >
-                  Accept
+                  {t("accept")}
                 </button>
               </div>
             </div>
@@ -350,15 +354,14 @@ export function TechnicianRequestDetailView({
           {booking.status === "ACCEPTED_AWAITING_ADVANCE" && (
             <div className="space-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
               <p>
-                Accepted — farmer pays the 20% advance (Rs {booking.advanceAmount}) to the single admin account first. Admin verifies it and transfers it to you. Chat unlocks once you confirm receipt in{" "}
+                {t("acceptedInfoPrefix", { amount: booking.advanceAmount })}{" "}
                 <Link href="/dashboard/technician" className="underline">
-                  Dashboard &rarr; Payouts
+                  {t("acceptedInfoLink")}
                 </Link>
-                .
               </p>
               {booking.advancePayoutStatus === "SENT_AWAITING_TECH_CONFIRM" && (
                 <p className="text-emerald-900">
-                  Admin has transferred your advance! Open Payouts to inspect the screenshot and confirm receipt.
+                  {t("transferSentNote")}
                 </p>
               )}
             </div>
@@ -377,10 +380,10 @@ export function TechnicianRequestDetailView({
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
                 </span>
               )}
-              <span>Open Chat</span>
+              <span>{t("openChat")}</span>
               {unreadChatCount > 0 && (
                 <span
-                  aria-label={`${unreadChatCount} unread ${unreadChatCount === 1 ? "message" : "messages"}`}
+                  aria-label={t("unreadMessages", { count: unreadChatCount })}
                   className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
                 >
                   {unreadChatCount}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
 import {
   AdminBookingApiItem,
@@ -34,6 +35,7 @@ function formatDate(iso: string): string {
 }
 
 export function AdminRecordsView() {
+  const t = useTranslations("adminRecords");
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -117,7 +119,7 @@ export function AdminRecordsView() {
       .catch((err: unknown) => {
         if (!active) return;
         setError(
-          err instanceof ApiError ? err.message : "Failed to load records."
+          err instanceof ApiError ? err.message : t("errLoad")
         );
         setLoading(false);
       });
@@ -125,7 +127,7 @@ export function AdminRecordsView() {
     return () => {
       active = false;
     };
-  }, [activeTab, searchQuery, statusFilter, page, reloadKey]);
+  }, [activeTab, searchQuery, statusFilter, page, reloadKey, t]);
 
   function switchTab(next: RecordsTab) {
     setSearchQuery("");
@@ -151,11 +153,14 @@ export function AdminRecordsView() {
         setSelectedUser({ ...user, isActive: !user.isActive });
       }
       setFeedback(
-        `${user.name} account ${!user.isActive ? "reactivated" : "deactivated"} in Supabase.`
+        t("feedbackUserToggle", {
+          name: user.name,
+          state: !user.isActive ? t("active") : t("inactive"),
+        })
       );
       setReloadKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Action failed.");
+      setError(err instanceof ApiError ? err.message : t("errAction"));
     }
   }
 
@@ -164,10 +169,10 @@ export function AdminRecordsView() {
     setFeedback(null);
     try {
       await resolveAdminDispute(bookingId);
-      setFeedback(`Dispute on booking ${bookingId.slice(0, 8)} resolved.`);
+      setFeedback(t("feedbackDisputeResolved", { id: bookingId.slice(0, 8) }));
       setReloadKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Action failed.");
+      setError(err instanceof ApiError ? err.message : t("errAction"));
     }
   }
 
@@ -179,12 +184,21 @@ export function AdminRecordsView() {
       await confirmAdminPaymentApi(payment.id);
       setFeedback(
         payment.paymentType === "FINAL"
-          ? `Confirmed Rs ${payment.amount} final payment. Transfer Rs ${payment.technicianPayoutAmount} to ${payment.technicianName} (admin keeps Rs ${payment.adminCommissionAmount}).`
-          : `Confirmed Rs ${payment.amount} advance payment. Next: transfer Rs ${payment.technicianPayoutAmount} to ${payment.technicianName} so they can confirm and unlock chat.`
+          ? t("feedbackConfirmFinal", {
+              amount: payment.amount,
+              payout: payment.technicianPayoutAmount,
+              tech: payment.technicianName,
+              fee: payment.adminCommissionAmount,
+            })
+          : t("feedbackConfirmAdvance", {
+              amount: payment.amount,
+              payout: payment.technicianPayoutAmount,
+              tech: payment.technicianName,
+            })
       );
       setReloadKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Confirmation failed.");
+      setError(err instanceof ApiError ? err.message : t("errAction"));
     } finally {
       setBusyId(null);
     }
@@ -193,7 +207,7 @@ export function AdminRecordsView() {
   async function handleRejectPayment() {
     if (!rejectTarget) return;
     if (!rejectReason.trim()) {
-      setError("A rejection reason is required.");
+      setError(t("errRejectReason"));
       return;
     }
     setError(null);
@@ -201,12 +215,12 @@ export function AdminRecordsView() {
     setBusyId(rejectTarget.id);
     try {
       await rejectAdminPaymentApi(rejectTarget.id, rejectReason.trim());
-      setFeedback("Payment screenshot rejected. Farmer has been notified to retry.");
+      setFeedback(t("feedbackReject"));
       setRejectTarget(null);
       setRejectReason("");
       setReloadKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Rejection failed.");
+      setError(err instanceof ApiError ? err.message : t("errAction"));
     } finally {
       setBusyId(null);
     }
@@ -253,7 +267,7 @@ export function AdminRecordsView() {
   async function handleSendPayout() {
     if (!payoutTarget) return;
     if (!payoutShot) {
-      setError("Upload the payout transfer screenshot (PNG or JPEG) first.");
+      setError(t("errUploadShot"));
       return;
     }
     setError(null);
@@ -269,14 +283,17 @@ export function AdminRecordsView() {
         screenshot: payoutShot,
       });
       setFeedback(
-        `Sent payout proof of Rs ${payoutTarget.technicianPayoutAmount} to ${payoutTarget.technicianName}. Waiting for technician confirmation.`
+        t("feedbackPayoutSent", {
+          amount: payoutTarget.technicianPayoutAmount,
+          tech: payoutTarget.technicianName,
+        })
       );
       setPayoutTarget(null);
       setPayoutShot(null);
       setPayoutRef("");
       setReloadKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to record payout.");
+      setError(err instanceof ApiError ? err.message : t("errAction"));
     } finally {
       setBusyId(null);
     }
@@ -286,49 +303,52 @@ export function AdminRecordsView() {
   const safePage = Math.min(page, totalPages);
 
   const tabs: Array<{ key: RecordsTab; label: string }> = [
-    { key: "users", label: "Users" },
-    { key: "bookings", label: "Bookings" },
-    { key: "payments", label: "Payments" },
+    { key: "users", label: t("tabUsers") },
+    { key: "bookings", label: t("tabBookings") },
+    { key: "payments", label: t("tabPayments") },
   ];
+
+  const activeTabLabel =
+    tabs.find((tab) => tab.key === activeTab)?.label ?? activeTab;
 
   const filterOptions =
     activeTab === "users"
       ? [
-          { value: "ALL", label: "All Statuses" },
-          { value: "ACTIVE", label: "Active" },
-          { value: "INACTIVE", label: "Inactive" },
+          { value: "ALL", label: t("allStatuses") },
+          { value: "ACTIVE", label: t("active") },
+          { value: "INACTIVE", label: t("inactive") },
         ]
       : activeTab === "bookings"
         ? [
-            { value: "ALL", label: "All Statuses" },
-            { value: "PENDING_TECHNICIAN", label: "Pending" },
-            { value: "ACCEPTED_AWAITING_ADVANCE", label: "Awaiting 20%" },
-            { value: "CONFIRMED", label: "Confirmed" },
-            { value: "COMPLETED", label: "Completed" },
-            { value: "DISPUTED", label: "Disputed" },
-            { value: "REJECTED", label: "Rejected" },
+            { value: "ALL", label: t("allStatuses") },
+            { value: "PENDING_TECHNICIAN", label: t("pending") },
+            { value: "ACCEPTED_AWAITING_ADVANCE", label: t("awaitingAdvance") },
+            { value: "CONFIRMED", label: t("confirmed") },
+            { value: "COMPLETED", label: t("completed") },
+            { value: "DISPUTED", label: t("disputed") },
+            { value: "REJECTED", label: t("rejected") },
           ]
         : [
-            { value: "ALL", label: "All Statuses" },
-            { value: "PENDING", label: "Awaiting Review" },
-            { value: "CONFIRMED", label: "Admin Confirmed" },
-            { value: "REJECTED", label: "Rejected / Failed" },
+            { value: "ALL", label: t("allStatuses") },
+            { value: "PENDING", label: t("awaitingReview") },
+            { value: "CONFIRMED", label: t("adminConfirmed") },
+            { value: "REJECTED", label: t("rejectedFailed") },
           ];
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Records
+          {t("title")}
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Live paginated Supabase records for users, bookings, disputes, and two-hop payment/payout verification.
+          {t("subtitle")}
         </p>
       </div>
 
       <div
         role="tablist"
-        aria-label="Admin records tabs"
+        aria-label={t("tabsLabel")}
         className="flex flex-wrap gap-2.5"
       >
         {tabs.map((tab) => {
@@ -354,7 +374,9 @@ export function AdminRecordsView() {
 
       {activeTab === "payments" && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-900">
-          Always confirm funds actually arrived in the single admin account before clicking <span className="font-bold">Confirm</span>. Screenshots are review evidence only. On <span className="font-bold">FINAL</span> payments, admin keeps 20% and transfers 80% to the technician.
+          {t("paymentsWarningPrefix")}
+          <span className="font-bold">{t("paymentsWarningConfirm")}</span>
+          {t("paymentsWarningSuffix")}
         </div>
       )}
 
@@ -366,8 +388,8 @@ export function AdminRecordsView() {
             setSearchQuery(e.target.value);
             setPage(1);
           }}
-          placeholder={`Search ${activeTab}...`}
-          aria-label={`Search ${activeTab}`}
+          placeholder={t("searchPlaceholder", { tab: activeTabLabel })}
+          aria-label={t("searchPlaceholder", { tab: activeTabLabel })}
           className="w-full rounded-full border border-border bg-surface-solid/95 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/70 outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
 
@@ -377,7 +399,7 @@ export function AdminRecordsView() {
             setStatusFilter(e.target.value);
             setPage(1);
           }}
-          aria-label="Filter by status"
+          aria-label={t("filterLabel")}
           className="w-full rounded-full border border-border bg-surface-solid/95 px-4 py-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
         >
           {filterOptions.map((opt) => (
@@ -413,9 +435,9 @@ export function AdminRecordsView() {
               {selectedUser.email} · {selectedUser.phone} · {selectedUser.district}
             </p>
             <p className="text-muted">
-              Joined: {formatDate(selectedUser.joinedAt)} · Account:{" "}
+              {t("joined")} {formatDate(selectedUser.joinedAt)} · {t("account")}{" "}
               <span className="font-semibold text-foreground">
-                {selectedUser.isActive ? "Active" : "Inactive"}
+                {selectedUser.isActive ? t("active") : t("inactive")}
               </span>
             </p>
           </div>
@@ -424,7 +446,7 @@ export function AdminRecordsView() {
             onClick={() => setSelectedUser(null)}
             className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-1.5 font-semibold text-muted hover:text-primary"
           >
-            Close
+            {t("close")}
           </button>
         </div>
       )}
@@ -432,7 +454,7 @@ export function AdminRecordsView() {
       <div className="overflow-hidden rounded-3xl border border-border bg-surface-solid/95 shadow-xs">
         {loading ? (
           <div className="p-10 text-center text-sm text-muted">
-            Loading {activeTab}...
+            {t("loading", { tab: activeTabLabel })}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -440,11 +462,11 @@ export function AdminRecordsView() {
               <table className="w-full min-w-[640px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
-                    <th className="px-5 py-3.5">Name</th>
-                    <th className="px-5 py-3.5">Role</th>
-                    <th className="px-5 py-3.5">District</th>
-                    <th className="px-5 py-3.5">Status</th>
-                    <th className="px-5 py-3.5 text-right">Action</th>
+                    <th className="px-5 py-3.5">{t("colName")}</th>
+                    <th className="px-5 py-3.5">{t("colRole")}</th>
+                    <th className="px-5 py-3.5">{t("colDistrict")}</th>
+                    <th className="px-5 py-3.5">{t("colStatus")}</th>
+                    <th className="px-5 py-3.5 text-right">{t("colAction")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -468,7 +490,7 @@ export function AdminRecordsView() {
                               : "border-red-200 bg-red-50 text-red-700"
                           }`}
                         >
-                          {user.isActive ? "Active" : "Inactive"}
+                          {user.isActive ? t("active") : t("inactive")}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5 text-right">
@@ -478,7 +500,7 @@ export function AdminRecordsView() {
                             onClick={() => setSelectedUser(user)}
                             className="btn-agri btn-agri-outline border border-border bg-surface-solid px-3.5 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
                           >
-                            View Details
+                            {t("viewDetails")}
                           </button>
                           {user.role !== "ADMIN" && (
                             <button
@@ -490,7 +512,7 @@ export function AdminRecordsView() {
                                   : "border-emerald-300 bg-emerald-50 text-emerald-800"
                               }`}
                             >
-                              {user.isActive ? "Deactivate" : "Reactivate"}
+                              {user.isActive ? t("deactivate") : t("reactivate")}
                             </button>
                           )}
                         </div>
@@ -505,11 +527,11 @@ export function AdminRecordsView() {
               <table className="w-full min-w-[660px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
-                    <th className="px-5 py-3.5">Booking</th>
-                    <th className="px-5 py-3.5">Farmer / Tech</th>
-                    <th className="px-5 py-3.5">Crop &amp; Fee</th>
-                    <th className="px-5 py-3.5">Status</th>
-                    <th className="px-5 py-3.5 text-right">Action</th>
+                    <th className="px-5 py-3.5">{t("colBooking")}</th>
+                    <th className="px-5 py-3.5">{t("colFarmerTech")}</th>
+                    <th className="px-5 py-3.5">{t("colCropFee")}</th>
+                    <th className="px-5 py-3.5">{t("colStatus")}</th>
+                    <th className="px-5 py-3.5 text-right">{t("colAction")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -556,7 +578,7 @@ export function AdminRecordsView() {
                             onClick={() => handleResolveDispute(booking.id)}
                             className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
                           >
-                            Resolve
+                            {t("resolve")}
                           </button>
                         ) : (
                           <span className="text-xs text-muted">&mdash;</span>
@@ -572,11 +594,11 @@ export function AdminRecordsView() {
               <table className="w-full min-w-[820px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-surface-tint/55 text-xs font-semibold uppercase tracking-wide text-muted">
-                    <th className="px-5 py-3.5">Farmer / Tech</th>
-                    <th className="px-5 py-3.5">Split &amp; Method</th>
-                    <th className="px-5 py-3.5">Hop 1 (F &rarr; A)</th>
-                    <th className="px-5 py-3.5">Hop 2 (A &rarr; T)</th>
-                    <th className="px-5 py-3.5 text-right">Actions</th>
+                    <th className="px-5 py-3.5">{t("colFarmerTech")}</th>
+                    <th className="px-5 py-3.5">{t("colSplitMethod")}</th>
+                    <th className="px-5 py-3.5">{t("colHop1")}</th>
+                    <th className="px-5 py-3.5">{t("colHop2")}</th>
+                    <th className="px-5 py-3.5 text-right">{t("colActions")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -607,9 +629,9 @@ export function AdminRecordsView() {
                             <span className="font-normal text-muted">({payment.provider})</span>
                           </p>
                           <p className="text-[11px] text-muted">
-                            Tech: Rs {payment.technicianPayoutAmount}
+                            {t("techLabel")} Rs {payment.technicianPayoutAmount}
                             {payment.adminCommissionAmount > 0 && (
-                              <> · Fee: Rs {payment.adminCommissionAmount} ({payment.commissionPercent}%)</>
+                              <> · {t("feeLabel")} Rs {payment.adminCommissionAmount} ({payment.commissionPercent}%)</>
                             )}
                           </p>
                           {payment.transactionId && (
@@ -636,14 +658,14 @@ export function AdminRecordsView() {
                               type="button"
                               onClick={() =>
                                 setViewScreenshot({
-                                  title: `Farmer Screenshot · Rs ${payment.amount}`,
+                                  title: `${t("viewFarmerProof")} · Rs ${payment.amount}`,
                                   subtitle: `${payment.farmerName} · ${payment.provider} · ${payment.paymentType}`,
                                   url: getPaymentScreenshotUrl(payment.id),
                                 })
                               }
                               className="mt-1.5 block text-[11px] font-semibold text-primary underline"
                             >
-                              View Farmer Proof
+                              {t("viewFarmerProof")}
                             </button>
                           )}
                           {payment.failureReason &&
@@ -673,14 +695,14 @@ export function AdminRecordsView() {
                                   type="button"
                                   onClick={() =>
                                     setViewScreenshot({
-                                      title: `Payout Proof · Rs ${payment.technicianPayoutAmount}`,
+                                      title: `${t("viewPayoutProof")} · Rs ${payment.technicianPayoutAmount}`,
                                       subtitle: `${payment.technicianName} · ${payment.latestPayout?.payoutMethod}`,
                                       url: getPayoutScreenshotUrl(payment.latestPayout!.id),
                                     })
                                   }
                                   className="block text-[11px] font-semibold text-primary underline"
                                 >
-                                  View Payout Proof
+                                  {t("viewPayoutProof")}
                                 </button>
                               )}
                               {payment.latestPayout.disputeReason &&
@@ -692,7 +714,7 @@ export function AdminRecordsView() {
                             </div>
                           ) : (
                             <span className="text-[11px] text-muted">
-                              {confirmed ? "Ready to transfer" : "Waiting Hop 1"}
+                              {confirmed ? t("readyToTransfer") : t("waitingHop1")}
                             </span>
                           )}
                         </td>
@@ -706,7 +728,7 @@ export function AdminRecordsView() {
                                   onClick={() => handleConfirmPayment(payment)}
                                   className="btn-agri btn-agri-primary px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
                                 >
-                                  Confirm
+                                  {t("confirm")}
                                 </button>
                                 <button
                                   type="button"
@@ -717,7 +739,7 @@ export function AdminRecordsView() {
                                   }}
                                   className="btn-agri border border-red-200 bg-surface-solid px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
                                 >
-                                  Reject
+                                  {t("reject")}
                                 </button>
                               </div>
                             )}
@@ -729,8 +751,8 @@ export function AdminRecordsView() {
                                 className="btn-agri btn-agri-primary px-3.5 py-1.5 text-xs font-semibold text-white"
                               >
                                 {payment.latestPayout?.status === "TECH_DISPUTED"
-                                  ? "Re-send Payout"
-                                  : `Send Payout (Rs ${payment.technicianPayoutAmount})`}
+                                  ? t("resendPayout")
+                                  : t("sendPayout", { amount: payment.technicianPayoutAmount })}
                               </button>
                             )}
                           </div>
@@ -746,15 +768,13 @@ export function AdminRecordsView() {
 
         {!loading && total === 0 && (
           <div className="px-6 py-10 text-center text-sm text-muted">
-            No matching {activeTab} in Supabase yet.
+            {t("noMatching", { tab: activeTabLabel })}
           </div>
         )}
 
         <div className="flex items-center justify-between border-t border-border bg-background/50 px-5 py-3 text-xs text-muted">
           <span>
-            Page <span className="font-semibold text-foreground">{safePage}</span>{" "}
-            of <span className="font-semibold text-foreground">{totalPages}</span>{" "}
-            ({total} records)
+            {t("pageOf", { page: safePage, totalPages, total })}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -763,7 +783,7 @@ export function AdminRecordsView() {
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               className="btn-agri btn-agri-outline border border-border bg-surface-solid px-3.5 py-1 font-semibold text-foreground disabled:opacity-45"
             >
-              Previous
+              {t("previous")}
             </button>
             <button
               type="button"
@@ -771,7 +791,7 @@ export function AdminRecordsView() {
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               className="btn-agri btn-agri-outline border border-border bg-surface-solid px-3.5 py-1 font-semibold text-foreground disabled:opacity-45"
             >
-              Next
+              {t("next")}
             </button>
           </div>
         </div>
@@ -801,7 +821,7 @@ export function AdminRecordsView() {
                 onClick={() => setViewScreenshot(null)}
                 className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
               >
-                Close
+                {t("close")}
               </button>
             </div>
             <div className="flex flex-1 items-center justify-center overflow-auto bg-background/70 p-4">
@@ -829,16 +849,19 @@ export function AdminRecordsView() {
             className="animate-pop-in w-full max-w-md space-y-4 rounded-3xl border border-border bg-surface-solid p-6 shadow-2xl"
           >
             <h2 className="text-base font-bold text-foreground">
-              Reject Payment Screenshot
+              {t("rejectModalTitle")}
             </h2>
             <p className="text-xs text-muted">
-              Provide a reason for rejecting {rejectTarget.farmerName}&apos;s Rs {rejectTarget.amount} screenshot. They can upload a new proof.
+              {t("rejectModalDesc", {
+                name: rejectTarget.farmerName,
+                amount: rejectTarget.amount,
+              })}
             </p>
             <textarea
               rows={3}
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="e.g. Blurry screenshot or amount not received in admin account."
+              placeholder={t("rejectPlaceholder")}
               className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             <div className="flex justify-end gap-2">
@@ -847,7 +870,7 @@ export function AdminRecordsView() {
                 onClick={() => setRejectTarget(null)}
                 className="btn-agri btn-agri-outline border border-border px-4 py-2 text-xs font-semibold text-muted"
               >
-                Cancel
+                {t("cancel")}
               </button>
               <button
                 type="button"
@@ -855,7 +878,7 @@ export function AdminRecordsView() {
                 onClick={handleRejectPayment}
                 className="btn-agri bg-red-600 px-5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
               >
-                Reject Payment
+                {t("rejectPaymentBtn")}
               </button>
             </div>
           </div>
@@ -876,12 +899,19 @@ export function AdminRecordsView() {
           >
             <div>
               <h2 className="text-base font-bold text-foreground">
-                Transfer Payout to {payoutTarget.technicianName}
+                {t("payoutModalTitle", { name: payoutTarget.technicianName })}
               </h2>
               <p className="mt-1 text-xs text-muted">
                 {payoutTarget.paymentType === "FINAL"
-                  ? `Gross Rs ${payoutTarget.amount} − ${payoutTarget.commissionPercent}% admin fee (Rs ${payoutTarget.adminCommissionAmount}) = Transfer Rs ${payoutTarget.technicianPayoutAmount}`
-                  : `Advance 100% goes to technician: Transfer Rs ${payoutTarget.technicianPayoutAmount}`}
+                  ? t("payoutFinalSplit", {
+                      amount: payoutTarget.amount,
+                      pct: payoutTarget.commissionPercent,
+                      fee: payoutTarget.adminCommissionAmount,
+                      payout: payoutTarget.technicianPayoutAmount,
+                    })
+                  : t("payoutAdvanceSplit", {
+                      payout: payoutTarget.technicianPayoutAmount,
+                    })}
               </p>
             </div>
 
@@ -889,10 +919,10 @@ export function AdminRecordsView() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="font-bold text-primary">
-                    Booked Technician Payout Account (Autofilled)
+                    {t("payoutAccountHeading")}
                   </p>
                   <p className="mt-0.5 text-[11px] text-muted">
-                    Transfer Rs {payoutTarget.technicianPayoutAmount} to this account before uploading proof below.
+                    {t("payoutAccountSub", { amount: payoutTarget.technicianPayoutAmount })}
                   </p>
                 </div>
                 {payoutTarget.technicianPayoutAccount.hasQr && (
@@ -909,7 +939,7 @@ export function AdminRecordsView() {
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-muted">
-                    Account Holder Name
+                    {t("accountHolderName")}
                   </label>
                   <input
                     type="text"
@@ -920,7 +950,7 @@ export function AdminRecordsView() {
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-muted">
-                    Technician Account / Wallet Number
+                    {t("accountNumberLabel")}
                   </label>
                   <div className="flex gap-1.5">
                     <input
@@ -934,14 +964,14 @@ export function AdminRecordsView() {
                       onClick={handleCopyAccountNumber}
                       className="btn-agri shrink-0 rounded-xl border border-primary/30 bg-surface-solid px-3 py-2 text-[11px] font-semibold text-primary hover:bg-surface-tint"
                     >
-                      {copiedAccount ? "Copied" : "Copy"}
+                      {copiedAccount ? t("copied") : t("copy")}
                     </button>
                   </div>
                 </div>
                 {payoutMethod === "BANK_TRANSFER" && (
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-[11px] font-semibold text-muted">
-                      Bank Name
+                      {t("bankName")}
                     </label>
                     <input
                       type="text"
@@ -957,7 +987,7 @@ export function AdminRecordsView() {
             {payoutTarget.hasScreenshot && (
               <div className="rounded-2xl border border-border bg-background/65 p-3">
                 <p className="mb-2 text-[11px] font-bold text-foreground">
-                  Farmer&apos;s Payment Screenshot (also shared with technician)
+                  {t("farmerShotLabel")}
                 </p>
                 <ProtectedImage
                   url={getPaymentScreenshotUrl(payoutTarget.id)}
@@ -971,7 +1001,7 @@ export function AdminRecordsView() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-muted">
-                  Method Used
+                  {t("methodUsed")}
                 </label>
                 <select
                   value={payoutMethod}
@@ -987,7 +1017,7 @@ export function AdminRecordsView() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-muted">
-                  Transfer Reference (optional)
+                  {t("transferRef")}
                 </label>
                 <input
                   type="text"
@@ -1001,7 +1031,7 @@ export function AdminRecordsView() {
 
             <div>
               <p className="mb-1.5 text-xs font-semibold text-muted">
-                Transfer Screenshot <span className="text-red-600">*</span>
+                {t("transferScreenshot")} <span className="text-red-600">*</span>
               </p>
               <input
                 ref={payoutFileRef}
@@ -1024,7 +1054,7 @@ export function AdminRecordsView() {
                       onClick={() => payoutFileRef.current?.click()}
                       className="text-xs font-semibold text-primary underline"
                     >
-                      Replace screenshot
+                      {t("replaceScreenshot")}
                     </button>
                   </div>
                 ) : (
@@ -1033,7 +1063,7 @@ export function AdminRecordsView() {
                     onClick={() => payoutFileRef.current?.click()}
                     className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-2 text-xs font-semibold text-primary"
                   >
-                    Upload Transfer Screenshot
+                    {t("uploadTransferScreenshot")}
                   </button>
                 )}
               </div>
@@ -1045,7 +1075,7 @@ export function AdminRecordsView() {
                 onClick={() => setPayoutTarget(null)}
                 className="btn-agri btn-agri-outline border border-border px-4 py-2 text-xs font-semibold text-muted"
               >
-                Cancel
+                {t("cancel")}
               </button>
               <button
                 type="button"
@@ -1053,7 +1083,7 @@ export function AdminRecordsView() {
                 onClick={handleSendPayout}
                 className="btn-agri btn-agri-primary px-5 py-2 text-xs font-semibold text-white disabled:opacity-60"
               >
-                {busyId === payoutTarget.id ? "Sending..." : "Submit Payout Proof"}
+                {busyId === payoutTarget.id ? t("sending") : t("submitPayoutProof")}
               </button>
             </div>
           </div>

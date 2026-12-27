@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { ReactNode, useEffect, useState } from "react";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import {
   ADMIN_DATA_UPDATED_EVENT,
   CHATS_SYNC_EVENT,
@@ -34,6 +36,8 @@ export function TechnicianShell({
   verificationStatusOverride?: TechnicianVerificationStatus;
   children: ReactNode;
 }) {
+  const t = useTranslations("technicianShell");
+  const tc = useTranslations("common");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [storedStatus, setStoredStatus] =
     useState<TechnicianVerificationStatus>("NOT_SUBMITTED");
@@ -141,7 +145,7 @@ export function TechnicianShell({
   }> = [
     {
       key: "verification",
-      label: "Verification",
+      label: t("verification"),
       href: "/dashboard/technician/verification",
       locked: false,
       icon: (
@@ -153,7 +157,7 @@ export function TechnicianShell({
     },
     {
       key: "dashboard",
-      label: isApproved ? "Dashboard" : "Dashboard (locked)",
+      label: isApproved ? t("dashboard") : `${t("dashboard")} ${t("lockedSuffix")}`,
       href: "/dashboard/technician",
       locked: !isApproved,
       icon: (
@@ -167,7 +171,7 @@ export function TechnicianShell({
     },
     {
       key: "requests",
-      label: isApproved ? "Requests" : "Requests (locked)",
+      label: isApproved ? t("requests") : `${t("requests")} ${t("lockedSuffix")}`,
       href: "/dashboard/technician/requests",
       locked: !isApproved,
       icon: (
@@ -181,7 +185,7 @@ export function TechnicianShell({
     },
     {
       key: "chat",
-      label: isApproved ? "Chats" : "Chats (locked)",
+      label: isApproved ? t("chat") : `${t("chat")} ${t("lockedSuffix")}`,
       href: "/dashboard/technician/chat",
       locked: !isApproved,
       icon: (
@@ -192,7 +196,7 @@ export function TechnicianShell({
     },
     {
       key: "notifications",
-      label: "Notifications",
+      label: t("notifications"),
       href: "/dashboard/technician/notifications",
       locked: false,
       icon: (
@@ -204,7 +208,7 @@ export function TechnicianShell({
     },
     {
       key: "profile",
-      label: "Profile & Availability",
+      label: t("profile"),
       href: "/dashboard/technician/profile",
       locked: false,
       icon: (
@@ -218,7 +222,7 @@ export function TechnicianShell({
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between gap-6">
-      <nav aria-label="Technician navigation" className="flex flex-col gap-1.5">
+      <nav aria-label={t("navLabel")} className="flex flex-col gap-1.5">
         {items.map((item) => {
           const active = activeKey === item.key;
 
@@ -227,7 +231,7 @@ export function TechnicianShell({
               <span
                 key={item.key}
                 aria-disabled="true"
-                title="Complete KYC verification and await admin approval to unlock"
+                title={t("lockedHint")}
                 className="flex cursor-not-allowed items-center justify-between gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-muted/60"
               >
                 <span className="inline-flex items-center gap-3">
@@ -324,7 +328,7 @@ export function TechnicianShell({
             <polyline points="16 17 21 12 16 7" />
             <line x1="21" y1="12" x2="9" y2="12" />
           </svg>
-          <span>Logout</span>
+          <span>{tc("logout")}</span>
         </button>
       </div>
     </div>
@@ -361,36 +365,40 @@ export function TechnicianShell({
               </span>
             </Link>
 
-            <span className="hidden rounded-full border border-harvest/35 bg-amber-50 px-3.5 py-1 text-xs font-semibold text-amber-800 lg:inline-flex">
-              Technician Portal · {isApproved ? "Verified" : effectiveStatus.replace("_", " ")}
-            </span>
+            <div className="flex items-center gap-2.5">
+              <LanguageSwitcher compact className="lg:hidden" />
+              <LanguageSwitcher className="hidden lg:inline-flex" />
+              <span className="hidden rounded-full border border-harvest/35 bg-amber-50 px-3.5 py-1 text-xs font-semibold text-amber-800 lg:inline-flex">
+                {t("portalBadge")} · {isApproved ? t("verified") : effectiveStatus.replace("_", " ")}
+              </span>
 
-            <button
-              type="button"
-              onClick={() => setMobileOpen((prev) => !prev)}
-              aria-expanded={mobileOpen}
-              aria-label="Toggle technician sidebar"
-              className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
-            >
-              {totalAlerts > 0 && !mobileOpen && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"
-                />
-              )}
-              {mobileOpen ? (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
-                </svg>
-              ) : (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M4 7h16" />
-                  <path d="M4 12h16" />
-                  <path d="M4 17h16" />
-                </svg>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setMobileOpen((prev) => !prev)}
+                aria-expanded={mobileOpen}
+                aria-label={t("toggleSidebar")}
+                className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
+              >
+                {totalAlerts > 0 && !mobileOpen && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"
+                  />
+                )}
+                {mobileOpen ? (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M18 6 6 18" />
+                    <path d="m6 6 12 12" />
+                  </svg>
+                ) : (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M4 7h16" />
+                    <path d="M4 12h16" />
+                    <path d="M4 17h16" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
 
           {mobileOpen && (

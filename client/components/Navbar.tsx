@@ -1,16 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useState } from "react";
-
-const navLinks = [
-  { href: "#about", label: "About" },
-  { href: "#technicians", label: "Technicians" },
-  { href: "#contact", label: "Contact" },
-];
+import { LanguageSwitcher } from "./LanguageSwitcher";
 
 export function Navbar() {
+  const t = useTranslations("nav");
+  const tc = useTranslations("common");
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const navLinks = [
+    { href: "/#about", label: t("about") },
+    { href: "/#technicians", label: t("technicians") },
+    { href: "/#contact", label: t("contact") },
+  ];
 
   return (
     <header className="sticky top-0 z-40 border-b border-border bg-[#f1f7ee]/80 backdrop-blur-md">
@@ -42,7 +46,7 @@ export function Navbar() {
         </Link>
 
         {/* Center Navigation */}
-        <nav aria-label="Main navigation" className="hidden md:flex items-center gap-2">
+        <nav aria-label={t("mainNavLabel")} className="hidden md:flex items-center gap-2">
           {navLinks.map((link) => (
             <a
               key={link.href}
@@ -54,57 +58,61 @@ export function Navbar() {
           ))}
         </nav>
 
-        {/* Auth Actions */}
-        <div className="hidden md:flex items-center gap-3">
+        {/* Auth Actions + Language Switcher */}
+        <div className="hidden md:flex items-center gap-2.5">
+          <LanguageSwitcher />
           <Link
             href="/login"
             className="btn-agri btn-agri-outline border border-border bg-surface-solid/90 px-5 py-2 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
           >
-            Login
+            {tc("login")}
           </Link>
           <Link
             href="/signup"
             className="btn-agri btn-agri-primary px-5 py-2 text-sm font-semibold text-white"
           >
-            Signup
+            {tc("signup")}
           </Link>
         </div>
 
-        {/* Mobile Menu Toggle */}
-        <button
-          type="button"
-          onClick={() => setMenuOpen((prev) => !prev)}
-          aria-expanded={menuOpen}
-          aria-label="Toggle navigation menu"
-          className="btn-agri btn-agri-outline inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground md:hidden"
-        >
-          {menuOpen ? (
-            <svg
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            >
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          ) : (
-            <svg
-              className="h-5 w-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            >
-              <path d="M4 7h16" />
-              <path d="M4 12h16" />
-              <path d="M4 17h16" />
-            </svg>
-          )}
-        </button>
+        {/* Mobile Switcher + Menu Toggle */}
+        <div className="flex items-center gap-2 md:hidden">
+          <LanguageSwitcher compact />
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-expanded={menuOpen}
+            aria-label={t("toggleMenu")}
+            className="btn-agri btn-agri-outline inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground"
+          >
+            {menuOpen ? (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            ) : (
+              <svg
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              >
+                <path d="M4 7h16" />
+                <path d="M4 12h16" />
+                <path d="M4 17h16" />
+              </svg>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Mobile Dropdown */}
@@ -128,14 +136,14 @@ export function Navbar() {
               onClick={() => setMenuOpen(false)}
               className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-2.5 text-center text-sm font-semibold text-foreground"
             >
-              Login
+              {tc("login")}
             </Link>
             <Link
               href="/signup"
               onClick={() => setMenuOpen(false)}
               className="btn-agri btn-agri-primary px-4 py-2.5 text-center text-sm font-semibold text-white"
             >
-              Signup
+              {tc("signup")}
             </Link>
           </div>
         </div>

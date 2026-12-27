@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   ADMIN_DATA_UPDATED_EVENT,
@@ -50,6 +51,7 @@ function formatTimestamp(iso: string): string {
 }
 
 export function AdminDashboardView() {
+  const t = useTranslations("adminDashboard");
   const [data, setData] = useState<AdminAnalyticsResponse | null>(null);
   const [recentPayments, setRecentPayments] = useState<AdminPaymentApiItem[]>([]);
   const [previewShot, setPreviewShot] = useState<AdminPaymentApiItem | null>(null);
@@ -74,7 +76,7 @@ export function AdminDashboardView() {
           setError(
             err instanceof ApiError
               ? err.message
-              : "Failed to load analytics from Supabase."
+              : t("errLoad")
           );
         });
     };
@@ -85,7 +87,7 @@ export function AdminDashboardView() {
       active = false;
       window.removeEventListener(ADMIN_DATA_UPDATED_EVENT, load);
     };
-  }, []);
+  }, [t]);
 
   if (error) {
     return (
@@ -120,26 +122,26 @@ export function AdminDashboardView() {
   const bookingsTotal = data.summary.bookings;
 
   const summaryCards = [
-    { label: "Farmers", value: String(data.summary.farmers), dot: "bg-accent" },
-    { label: "Technicians", value: String(data.summary.technicians), dot: "bg-primary" },
-    { label: "Bookings", value: String(data.summary.bookings), dot: "bg-emerald-600" },
+    { label: t("statFarmers"), value: String(data.summary.farmers), dot: "bg-accent" },
+    { label: t("statTechnicians"), value: String(data.summary.technicians), dot: "bg-primary" },
+    { label: t("statBookings"), value: String(data.summary.bookings), dot: "bg-emerald-600" },
     {
-      label: "Gross Collected",
+      label: t("statGrossCollected"),
       value: `Rs ${data.summary.grossCollected}`,
       dot: "bg-harvest",
     },
     {
-      label: "Admin Commission (20% Final)",
+      label: t("statCommission"),
       value: `Rs ${data.summary.adminCommissionRetained}`,
       dot: "bg-primary",
     },
     {
-      label: "Payouts Confirmed (Tech)",
+      label: t("statPayoutsConfirmed"),
       value: `Rs ${data.summary.technicianPayoutsConfirmed}`,
       dot: "bg-emerald-600",
     },
     {
-      label: "Disputed Payouts",
+      label: t("statDisputedPayouts"),
       value: String(data.summary.disputedPayouts),
       dot: "bg-red-500",
     },
@@ -149,14 +151,14 @@ export function AdminDashboardView() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Admin Dashboard
+          {t("title")}
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Live Supabase Postgres aggregates, pending KYC approvals, QR verifications, and audit logs.
+          {t("subtitle")}
         </p>
       </div>
 
-      {/* 4 Summary Cards */}
+      {/* Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {summaryCards.map((card) => (
           <div
@@ -184,13 +186,13 @@ export function AdminDashboardView() {
         >
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">
-              Action Required
+              {t("actionRequired")}
             </p>
             <h2 className="mt-1 text-lg font-extrabold text-foreground">
-              Pending verification
+              {t("pendingVerificationTitle")}
             </h2>
             <p className="mt-0.5 text-xs text-muted">
-              Review technician profiles &amp; private KYC documents
+              {t("pendingVerificationDesc")}
             </p>
           </div>
           <span className="flex h-12 min-w-[48px] items-center justify-center rounded-full bg-harvest px-3 text-lg font-extrabold text-white shadow-sm">
@@ -204,13 +206,17 @@ export function AdminDashboardView() {
         >
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-primary">
-              Action Required
+              {t("actionRequired")}
             </p>
             <h2 className="mt-1 text-lg font-extrabold text-foreground">
-              Payments &amp; payouts
+              {t("paymentsPayoutsTitle")}
             </h2>
             <p className="mt-0.5 text-xs text-muted">
-              {data.summary.pendingPaymentReviews} to review · {data.summary.pendingPayoutTransfers} to transfer · {data.summary.disputedPayouts} disputed
+              {t("paymentsPayoutsDesc", {
+                review: data.summary.pendingPaymentReviews,
+                transfer: data.summary.pendingPayoutTransfers,
+                disputed: data.summary.disputedPayouts,
+              })}
             </p>
           </div>
           <span className="flex h-12 min-w-[48px] items-center justify-center rounded-full bg-primary px-3 text-lg font-extrabold text-white shadow-sm">
@@ -223,26 +229,26 @@ export function AdminDashboardView() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
           <h2 className="mb-4 text-base font-bold text-foreground">
-            Bookings by Status
+            {t("bookingsByStatus")}
           </h2>
           <div className="space-y-3">
-            <BarRow label="Pending" count={bookingCount(["PENDING_TECHNICIAN"])} total={bookingsTotal} barClass="bg-amber-400" />
-            <BarRow label="Awaiting 20% Advance" count={bookingCount(["ACCEPTED_AWAITING_ADVANCE"])} total={bookingsTotal} barClass="bg-orange-400" />
-            <BarRow label="Confirmed / Active" count={bookingCount(["CONFIRMED", "IN_PROGRESS"])} total={bookingsTotal} barClass="bg-accent" />
-            <BarRow label="Completed" count={bookingCount(["COMPLETED"])} total={bookingsTotal} barClass="bg-primary" />
-            <BarRow label="Disputed" count={bookingCount(["DISPUTED"])} total={bookingsTotal} barClass="bg-red-500" />
-            <BarRow label="Rejected / Cancelled" count={bookingCount(["REJECTED", "CANCELLED", "EXPIRED"])} total={bookingsTotal} barClass="bg-slate-400" />
+            <BarRow label={t("statusPending")} count={bookingCount(["PENDING_TECHNICIAN"])} total={bookingsTotal} barClass="bg-amber-400" />
+            <BarRow label={t("statusAwaitingAdvance")} count={bookingCount(["ACCEPTED_AWAITING_ADVANCE"])} total={bookingsTotal} barClass="bg-orange-400" />
+            <BarRow label={t("statusConfirmed")} count={bookingCount(["CONFIRMED", "IN_PROGRESS"])} total={bookingsTotal} barClass="bg-accent" />
+            <BarRow label={t("statusCompleted")} count={bookingCount(["COMPLETED"])} total={bookingsTotal} barClass="bg-primary" />
+            <BarRow label={t("statusDisputed")} count={bookingCount(["DISPUTED"])} total={bookingsTotal} barClass="bg-red-500" />
+            <BarRow label={t("statusRejected")} count={bookingCount(["REJECTED", "CANCELLED", "EXPIRED"])} total={bookingsTotal} barClass="bg-slate-400" />
           </div>
         </section>
 
         <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
           <h2 className="mb-4 text-base font-bold text-foreground">
-            Payments Success / Failed
+            {t("paymentsChartTitle")}
           </h2>
           <div className="space-y-4">
-            <BarRow label="Admin Confirmed / Settled" count={paymentCount("ADMIN_CONFIRMED") + paymentCount("SUCCESS")} total={totalPayments} barClass="bg-emerald-600" />
-            <BarRow label="Awaiting Admin Review" count={paymentCount("AWAITING_ADMIN_REVIEW") + paymentCount("PENDING")} total={totalPayments} barClass="bg-harvest" />
-            <BarRow label="Rejected / Failed" count={paymentCount("ADMIN_REJECTED") + paymentCount("FAILED")} total={totalPayments} barClass="bg-red-500" />
+            <BarRow label={t("payConfirmed")} count={paymentCount("ADMIN_CONFIRMED") + paymentCount("SUCCESS")} total={totalPayments} barClass="bg-emerald-600" />
+            <BarRow label={t("payAwaiting")} count={paymentCount("AWAITING_ADMIN_REVIEW") + paymentCount("PENDING")} total={totalPayments} barClass="bg-harvest" />
+            <BarRow label={t("payRejected")} count={paymentCount("ADMIN_REJECTED") + paymentCount("FAILED")} total={totalPayments} barClass="bg-red-500" />
           </div>
         </section>
       </div>
@@ -252,23 +258,23 @@ export function AdminDashboardView() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-tint/45 px-5 py-3.5">
           <div>
             <h2 className="text-base font-bold text-foreground">
-              Recent Payment Screenshots &amp; Transfers
+              {t("recentPaymentsTitle")}
             </h2>
             <p className="text-xs text-muted">
-              Latest Hop 1 farmer proofs and Hop 2 technician payouts
+              {t("recentPaymentsSubtitle")}
             </p>
           </div>
           <Link
             href="/dashboard/admin/records?tab=payments"
             className="btn-agri btn-agri-outline border border-primary/30 bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
           >
-            Manage All Payments
+            {t("manageAllPayments")}
           </Link>
         </div>
 
         {recentPayments.length === 0 ? (
           <div className="px-6 py-8 text-center text-xs text-muted">
-            No payment screenshots submitted yet.
+            {t("noPaymentsYet")}
           </div>
         ) : (
           <div className="divide-y divide-border/70">
@@ -285,12 +291,12 @@ export function AdminDashboardView() {
                     </span>
                   </p>
                   <p className="text-muted">
-                    Rs {p.amount} · Tech gets Rs {p.technicianPayoutAmount}
+                    Rs {p.amount} · {t("techGets", { amount: p.technicianPayoutAmount })}
                     {p.adminCommissionAmount > 0
-                      ? ` · Admin fee Rs ${p.adminCommissionAmount}`
+                      ? ` · ${t("adminFee", { amount: p.adminCommissionAmount })}`
                       : ""}
                     {p.technicianPayoutAccount.accountNumber
-                      ? ` · Tech A/C: ${p.technicianPayoutAccount.accountNumber}`
+                      ? ` · A/C: ${p.technicianPayoutAccount.accountNumber}`
                       : ""}
                   </p>
                 </div>
@@ -313,10 +319,10 @@ export function AdminDashboardView() {
                       onClick={() => setPreviewShot(p)}
                       className="btn-agri btn-agri-outline border border-primary/30 bg-surface-tint px-3 py-1 font-semibold text-primary"
                     >
-                      View Screenshot
+                      {t("viewScreenshot")}
                     </button>
                   ) : (
-                    <span className="text-[11px] text-muted">No screenshot</span>
+                    <span className="text-[11px] text-muted">{t("noScreenshot")}</span>
                   )}
                 </div>
               </div>
@@ -339,7 +345,7 @@ export function AdminDashboardView() {
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div>
                 <h2 className="text-sm font-bold text-foreground">
-                  Farmer Payment Screenshot · Rs {previewShot.amount}
+                  {t("modalTitle", { amount: previewShot.amount })}
                 </h2>
                 <p className="text-xs text-muted">
                   {previewShot.farmerName} &rarr; {previewShot.technicianName} · {previewShot.provider}
@@ -350,21 +356,21 @@ export function AdminDashboardView() {
                   href="/dashboard/admin/records?tab=payments"
                   className="btn-agri btn-agri-outline border border-primary/30 bg-surface-tint px-3.5 py-1.5 text-xs font-semibold text-primary"
                 >
-                  Open in Payments
+                  {t("openInPayments")}
                 </Link>
                 <button
                   type="button"
                   onClick={() => setPreviewShot(null)}
                   className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
                 >
-                  Close
+                  {t("close")}
                 </button>
               </div>
             </div>
             <div className="flex flex-1 items-center justify-center overflow-auto bg-background/70 p-4">
               <ProtectedImage
                 url={getPaymentScreenshotUrl(previewShot.id)}
-                alt="Farmer payment screenshot"
+                alt={t("modalTitle", { amount: previewShot.amount })}
                 hasFile={previewShot.hasScreenshot}
                 className="max-h-[70vh] max-w-full rounded-2xl object-contain"
               />
@@ -377,23 +383,23 @@ export function AdminDashboardView() {
       <section className="overflow-hidden rounded-3xl border border-border bg-surface-solid/95 shadow-xs">
         <div className="border-b border-border bg-surface-tint/45 px-5 py-3.5">
           <h2 className="text-base font-bold text-foreground">
-            Recent Admin Actions
+            {t("recentActionsTitle")}
           </h2>
         </div>
 
         {data.auditLogs.length === 0 ? (
           <div className="px-6 py-8 text-center text-xs text-muted">
-            No admin actions recorded yet. Approve/reject a technician or verify a QR payment to log activity here.
+            {t("noActionsYet")}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-left text-sm">
               <thead>
                 <tr className="border-b border-border text-xs font-semibold uppercase tracking-wide text-muted">
-                  <th className="px-5 py-3">Admin</th>
-                  <th className="px-5 py-3">Action</th>
-                  <th className="px-5 py-3">Target</th>
-                  <th className="px-5 py-3 text-right">Time</th>
+                  <th className="px-5 py-3">{t("colAdmin")}</th>
+                  <th className="px-5 py-3">{t("colAction")}</th>
+                  <th className="px-5 py-3">{t("colTarget")}</th>
+                  <th className="px-5 py-3 text-right">{t("colTime")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">

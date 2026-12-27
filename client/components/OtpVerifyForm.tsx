@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import {
   ClipboardEvent,
   FormEvent,
@@ -48,6 +49,7 @@ function parsePendingSignup(raw: string | null): PendingSignupDraft | null {
 }
 
 export function OtpVerifyForm() {
+  const t = useTranslations("otp");
   const router = useRouter();
   const rawSignup = useSyncExternalStore(
     subscribeStorage,
@@ -176,12 +178,10 @@ export function OtpVerifyForm() {
       await resendOtpRequest(pendingSignup.email);
       setDigits(Array(OTP_LENGTH).fill(""));
       setSecondsLeft(RESEND_COOLDOWN_SECONDS);
-      setInfoMessage(
-        "A new 6-digit verification code has been generated. Check the backend terminal in dev mode."
-      );
+      setInfoMessage(t("resendInfo"));
       focusIndex(0);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to resend OTP.");
+      setError(err instanceof ApiError ? err.message : t("errResendFailed"));
     }
   }
 
@@ -191,11 +191,11 @@ export function OtpVerifyForm() {
     setInfoMessage(null);
 
     if (!isComplete) {
-      setError("Please enter all 6 digits of your verification code.");
+      setError(t("errIncomplete"));
       return;
     }
     if (!pendingSignup?.email) {
-      setError("Signup session missing. Please sign up again.");
+      setError(t("errSessionMissing"));
       return;
     }
 
@@ -206,7 +206,7 @@ export function OtpVerifyForm() {
       router.push("/onboarding");
     } catch (err) {
       setIsVerifying(false);
-      setError(err instanceof ApiError ? err.message : "Verification failed.");
+      setError(err instanceof ApiError ? err.message : t("errVerifyFailed"));
     }
   }
 
@@ -228,14 +228,14 @@ export function OtpVerifyForm() {
           >
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
           </svg>
-          {isTechnician ? "Technician Verification" : "Phone Verification"}
+          {isTechnician ? t("badgeTechnician") : t("badgeFarmer")}
         </span>
 
         <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Verify your phone
+          {t("title")}
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-muted">
-          Enter the 6-digit OTP code sent to{" "}
+          {t("subtitle")}{" "}
           <span className="font-semibold text-foreground">
             {pendingSignup ? maskNepalPhone(pendingSignup.phone) : "+977-98XXXXXX00"}
           </span>
@@ -244,7 +244,7 @@ export function OtpVerifyForm() {
 
         {pendingSignup?.email && (
           <p className="mt-1 text-xs text-muted">
-            Account: <span className="font-semibold text-primary">{pendingSignup.email}</span>
+            {t("accountLabel")} <span className="font-semibold text-primary">{pendingSignup.email}</span>
           </p>
         )}
       </div>
@@ -253,7 +253,7 @@ export function OtpVerifyForm() {
         {/* 6-digit OTP boxes */}
         <div>
           <label className="mb-2.5 block text-xs font-semibold text-muted">
-            6-digit verification code
+            {t("codeLabel")}
           </label>
           <div className="grid grid-cols-6 gap-2 sm:gap-3">
             {digits.map((digit, index) => (
@@ -269,7 +269,7 @@ export function OtpVerifyForm() {
                 maxLength={OTP_LENGTH}
                 autoFocus={index === 0}
                 value={digit}
-                aria-label={`OTP digit ${index + 1}`}
+                aria-label={t("digitLabel", { index: index + 1 })}
                 onChange={(e) => handleDigitChange(index, e.target.value)}
                 onKeyDown={(e) => handleKeyDown(index, e)}
                 onPaste={handlePaste}
@@ -288,13 +288,13 @@ export function OtpVerifyForm() {
           <span className="text-muted">
             {secondsLeft > 0 ? (
               <>
-                Code expires soon · Resend in{" "}
+                {t("expiresIn")}{" "}
                 <span className="font-mono font-semibold text-primary">
                   {formattedTimer}
                 </span>
               </>
             ) : (
-              "Didn't receive the code?"
+              t("didntReceive")
             )}
           </span>
           <button
@@ -303,7 +303,7 @@ export function OtpVerifyForm() {
             disabled={secondsLeft > 0}
             className="btn-agri px-3 py-1 text-xs font-semibold text-primary hover:bg-surface-tint disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
           >
-            Resend OTP
+            {t("resendButton")}
           </button>
         </div>
 
@@ -330,7 +330,7 @@ export function OtpVerifyForm() {
           disabled={!isComplete || isVerifying}
           className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          <span>{isVerifying ? "Verifying..." : "Verify & Continue"}</span>
+          <span>{isVerifying ? t("verifying") : t("verifyButton")}</span>
           <svg
             aria-hidden="true"
             className="h-4 w-4"
@@ -348,12 +348,12 @@ export function OtpVerifyForm() {
       </form>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-muted">
-        <span>Wrong phone number?</span>
+        <span>{t("wrongPhone")}</span>
         <Link
           href={isTechnician ? "/signup?role=technician" : "/signup"}
           className="btn-agri px-3 py-1 font-semibold text-primary hover:bg-surface-tint"
         >
-          Change Phone No
+          {t("changePhone")}
         </Link>
       </div>
     </div>

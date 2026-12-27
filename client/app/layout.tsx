@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Noto_Sans_Devanagari } from "next/font/google";
+import { Suspense } from "react";
+import { I18nProvider } from "@/components/I18nProvider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -12,24 +14,32 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const notoDevanagari = Noto_Sans_Devanagari({
+  variable: "--font-noto-devanagari",
+  subsets: ["devanagari"],
+  weight: ["400", "500", "600", "700", "800"],
+});
+
 export const metadata: Metadata = {
-  title: "AgriFarm — Balima Samasya? Photo Pathaunos",
+  title: "AgriFarm — बालीमा समस्या? फोटो पठाउनुहोस्",
   description:
-    "Upload a crop or livestock photo for instant AI-assisted guidance, or connect with verified agricultural technicians through scheduled consultation chat.",
+    "बाली वा पशुपन्छीको फोटो पठाएर तुरुन्त AI सल्लाह पाउनुहोस्, वा प्रमाणित कृषि प्रविधिज्ञसँग परामर्श गर्नुहोस्।",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="en"
+      lang="ne"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${notoDevanagari.variable} h-full antialiased`}
     >
       <body
         suppressHydrationWarning
         className="min-h-full flex flex-col bg-background text-foreground"
       >
-        {children}
+        <Suspense fallback={null}>
+          <I18nProvider>{children}</I18nProvider>
+        </Suspense>
       </body>
     </html>
   );

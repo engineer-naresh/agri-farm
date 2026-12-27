@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
   ApiError,
@@ -13,6 +14,7 @@ import { ProtectedImage } from "@/components/ProtectedImage";
 import { normalizeImageForUpload } from "@/lib/image";
 
 export function AdminPaymentSettingsView() {
+  const t = useTranslations("adminPaymentSettings");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [receivingMethod, setReceivingMethod] =
@@ -50,14 +52,14 @@ export function AdminPaymentSettingsView() {
       .catch((err: unknown) => {
         if (!active) return;
         setError(
-          err instanceof ApiError ? err.message : "Failed to load settings."
+          err instanceof ApiError ? err.message : t("errLoad")
         );
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   async function handleQrSelected(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -69,7 +71,7 @@ export function AdminPaymentSettingsView() {
       setPendingQr(normalized);
       setRemoveQr(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not read QR image.");
+      setError(err instanceof Error ? err.message : t("errReadQr"));
     }
   }
 
@@ -79,16 +81,16 @@ export function AdminPaymentSettingsView() {
     setFeedback(null);
 
     if (!accountName.trim() || !accountNumber.trim()) {
-      setError("Account holder name and account number/ID are required.");
+      setError(t("errAccountRequired"));
       return;
     }
     if (receivingMethod === "BANK_TRANSFER" && !bankName.trim()) {
-      setError("Bank name is required for Bank Transfer.");
+      setError(t("errBankRequired"));
       return;
     }
     const pct = Number(finalCommissionPercent);
     if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
-      setError("Final commission % must be a whole number between 0 and 100.");
+      setError(t("errCommissionRange"));
       return;
     }
 
@@ -111,9 +113,9 @@ export function AdminPaymentSettingsView() {
         setHasExistingQr(false);
       }
       setRemoveQr(false);
-      setFeedback("Single admin receiving account and commission settings saved (audit logged).");
+      setFeedback(t("savedFeedback"));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save settings.");
+      setError(err instanceof ApiError ? err.message : t("errSave"));
     } finally {
       setSaving(false);
     }
@@ -127,10 +129,10 @@ export function AdminPaymentSettingsView() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Payment Settings
+          {t("title")}
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Configure the single official admin receiving account shown to all farmers and the commission percentage kept on final payments.
+          {t("subtitle")}
         </p>
       </div>
 
@@ -138,7 +140,7 @@ export function AdminPaymentSettingsView() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label htmlFor="admin-method" className="mb-1.5 block text-xs font-semibold text-muted">
-              Primary Receiving Method
+              {t("primaryMethod")}
             </label>
             <select
               id="admin-method"
@@ -156,7 +158,7 @@ export function AdminPaymentSettingsView() {
 
           <div>
             <label htmlFor="admin-commission" className="mb-1.5 block text-xs font-semibold text-muted">
-              Admin Commission on FINAL Payment (%)
+              {t("commissionLabel")}
             </label>
             <input
               id="admin-commission"
@@ -169,34 +171,34 @@ export function AdminPaymentSettingsView() {
               className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             <p className="mt-1 text-[11px] text-muted">
-              Advance (20%) has 0% fee. Existing payments keep their snapshotted rate.
+              {t("commissionHint")}
             </p>
           </div>
 
           <div>
             <label htmlFor="admin-acc-name" className="mb-1.5 block text-xs font-semibold text-muted">
-              Account Holder Name
+              {t("accountName")}
             </label>
             <input
               id="admin-acc-name"
               type="text"
               value={accountName}
               onChange={(e) => setAccountName(e.target.value)}
-              placeholder="AgriFarm Official Account"
+              placeholder={t("accountNamePlaceholder")}
               className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
           </div>
 
           <div>
             <label htmlFor="admin-acc-num" className="mb-1.5 block text-xs font-semibold text-muted">
-              Wallet ID / Account Number
+              {t("accountNumber")}
             </label>
             <input
               id="admin-acc-num"
               type="text"
               value={accountNumber}
               onChange={(e) => setAccountNumber(e.target.value)}
-              placeholder="e.g. 98XXXXXXXX or bank account no."
+              placeholder={t("accountNumberPlaceholder")}
               className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -204,14 +206,14 @@ export function AdminPaymentSettingsView() {
           {receivingMethod === "BANK_TRANSFER" && (
             <div className="md:col-span-2">
               <label htmlFor="admin-bank" className="mb-1.5 block text-xs font-semibold text-muted">
-                Bank Name
+                {t("bankName")}
               </label>
               <input
                 id="admin-bank"
                 type="text"
                 value={bankName}
                 onChange={(e) => setBankName(e.target.value)}
-                placeholder="e.g. Nabil Bank"
+                placeholder={t("bankNamePlaceholder")}
                 className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
@@ -220,10 +222,10 @@ export function AdminPaymentSettingsView() {
 
         <div className="rounded-2xl border-2 border-dashed border-primary/25 bg-surface-tint/35 p-5">
           <p className="text-sm font-semibold text-foreground">
-            Official Admin Payment QR Image
+            {t("qrHeading")}
           </p>
           <p className="mt-0.5 text-xs text-muted">
-            Displayed to farmers on the payment screen (PNG or JPEG, max 10 MB).
+            {t("qrHint")}
           </p>
 
           <input
@@ -240,7 +242,7 @@ export function AdminPaymentSettingsView() {
               onClick={() => fileRef.current?.click()}
               className="btn-agri btn-agri-outline border border-border bg-surface-solid px-5 py-2 text-xs font-semibold text-primary hover:bg-surface-tint"
             >
-              {pendingQr || hasExistingQr ? "Replace QR Image" : "Upload QR Image"}
+              {pendingQr || hasExistingQr ? t("replaceQr") : t("uploadQr")}
             </button>
 
             {pendingQr && (
@@ -256,7 +258,7 @@ export function AdminPaymentSettingsView() {
                   onClick={() => setPendingQr(null)}
                   className="text-xs font-semibold text-red-700 underline"
                 >
-                  Clear
+                  {t("clear")}
                 </button>
               </div>
             )}
@@ -276,7 +278,7 @@ export function AdminPaymentSettingsView() {
                   onClick={() => setRemoveQr(true)}
                   className="text-xs font-semibold text-red-700 underline"
                 >
-                  Remove QR
+                  {t("removeQr")}
                 </button>
               </div>
             )}
@@ -300,7 +302,7 @@ export function AdminPaymentSettingsView() {
           disabled={saving}
           className="btn-agri btn-agri-primary px-8 py-3.5 text-sm font-semibold text-white disabled:opacity-70"
         >
-          {saving ? "Saving..." : "Save Payment Settings"}
+          {saving ? t("saving") : t("saveButton")}
         </button>
       </form>
     </div>

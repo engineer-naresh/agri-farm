@@ -1,127 +1,120 @@
 import Image from "next/image";
 import Link from "next/link";
+import { getTranslations } from "next-intl/server";
+import { Footer } from "@/components/Footer";
 import { HeroAiInput } from "@/components/HeroAiInput";
 import { Navbar } from "@/components/Navbar";
 
-const steps = [
-  {
-    number: "1",
-    title: "Photo upload",
-    description: "Share 1–5 clear crop or livestock photos with a short note.",
-    icon: (
-      <svg
-        aria-hidden="true"
-        className="h-5 w-5"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
-        <circle cx="12" cy="13" r="3" />
-      </svg>
-    ),
-  },
-  {
-    number: "2",
-    title: "AI Response",
-    description: "Receive structured preliminary guidance and severity hints.",
-    icon: (
-      <svg
-        aria-hidden="true"
-        className="h-5 w-5"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z" />
-      </svg>
-    ),
-  },
-  {
-    number: "3",
-    title: "Book Technician",
-    description: "Schedule a KYC-verified expert with transparent NPR fees.",
-    icon: (
-      <svg
-        aria-hidden="true"
-        className="h-5 w-5"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-        <line x1="16" y1="2" x2="16" y2="6" />
-        <line x1="8" y1="2" x2="8" y2="6" />
-        <line x1="3" y1="10" x2="21" y2="10" />
-      </svg>
-    ),
-  },
-  {
-    number: "4",
-    title: "Chat and Pay",
-    description: "Pay 20% advance after acceptance, chat in-app, settle 80% after.",
-    icon: (
-      <svg
-        aria-hidden="true"
-        className="h-5 w-5"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-      </svg>
-    ),
-  },
-];
+export default async function Home() {
+  const t = await getTranslations("home");
 
-const testimonials = [
-  {
-    name: "Ram Bahadur Thapa",
-    initials: "RT",
-    avatarClass: "bg-gradient-to-br from-[#2a7d4a] to-[#16442a] text-[#eef7ed]",
-    location: "Chitwan · Dhan Farmer",
-    quote:
-      "I uploaded photos of yellow streaks on my paddy leaves and immediately understood it might be serious. Booking a verified technician saved my whole harvest this season.",
-  },
-  {
-    name: "Sita Gurung",
-    initials: "SG",
-    avatarClass: "bg-gradient-to-br from-[#4d8f58] to-[#285936] text-[#f4f9f1]",
-    location: "Kaski · Vegetable Grower",
-    quote:
-      "Sending pictures straight from my phone is so simple. Having the AI response and our technician chat history in one place makes follow-ups easy and clear.",
-  },
-  {
-    name: "Bikash Yadav",
-    initials: "BY",
-    avatarClass: "bg-gradient-to-br from-[#c98e2c] to-[#875815] text-[#fdfaf2]",
-    location: "Rupandehi · Makai Farmer",
-    quote:
-      "Knowing the exact fee upfront and paying only 20% advance after the technician accepts gave me real confidence. The advice was practical and timely.",
-  },
-];
+  const steps = [
+    {
+      number: "1",
+      title: t("steps.s1Title"),
+      description: t("steps.s1Desc"),
+      icon: (
+        <svg
+          aria-hidden="true"
+          className="h-5 w-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+          <circle cx="12" cy="13" r="3" />
+        </svg>
+      ),
+    },
+    {
+      number: "2",
+      title: t("steps.s2Title"),
+      description: t("steps.s2Desc"),
+      icon: (
+        <svg
+          aria-hidden="true"
+          className="h-5 w-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z" />
+        </svg>
+      ),
+    },
+    {
+      number: "3",
+      title: t("steps.s3Title"),
+      description: t("steps.s3Desc"),
+      icon: (
+        <svg
+          aria-hidden="true"
+          className="h-5 w-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+        </svg>
+      ),
+    },
+    {
+      number: "4",
+      title: t("steps.s4Title"),
+      description: t("steps.s4Desc"),
+      icon: (
+        <svg
+          aria-hidden="true"
+          className="h-5 w-5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      ),
+    },
+  ];
 
-const footerLinks = [
-  { href: "#about", label: "About us" },
-  { href: "#contact", label: "Contact" },
-  { href: "#privacy", label: "Privacy Policy" },
-  { href: "#terms", label: "Terms" },
-  { href: "#social", label: "Social Links" },
-];
+  const testimonials = [
+    {
+      name: t("testimonials.t1Name"),
+      initials: "RT",
+      avatarClass: "bg-gradient-to-br from-[#2a7d4a] to-[#16442a] text-[#eef7ed]",
+      location: t("testimonials.t1Location"),
+      quote: t("testimonials.t1Quote"),
+    },
+    {
+      name: t("testimonials.t2Name"),
+      initials: "SG",
+      avatarClass: "bg-gradient-to-br from-[#4d8f58] to-[#285936] text-[#f4f9f1]",
+      location: t("testimonials.t2Location"),
+      quote: t("testimonials.t2Quote"),
+    },
+    {
+      name: t("testimonials.t3Name"),
+      initials: "BY",
+      avatarClass: "bg-gradient-to-br from-[#c98e2c] to-[#875815] text-[#fdfaf2]",
+      location: t("testimonials.t3Location"),
+      quote: t("testimonials.t3Quote"),
+    },
+  ];
 
-export default function Home() {
   return (
     <div className="agri-contour-bg flex min-h-screen flex-col text-foreground">
       <Navbar />
@@ -140,18 +133,18 @@ export default function Home() {
                 >
                   <path d="M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8Z" />
                 </svg>
-                Smart Crop &amp; Livestock Clinic
+                {t("badge")}
               </span>
 
               <h1 className="mt-3.5 text-3xl font-extrabold leading-tight tracking-tight text-foreground sm:text-[2.5rem]">
-                Balima samasya?
+                {t("titleLine1")}
                 <br />
                 <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
-                  Photo pathaunos
+                  {t("titleLine2")}
                 </span>
               </h1>
               <p className="mt-2.5 text-sm leading-relaxed text-muted sm:text-base">
-                Get quick AI-assisted crop &amp; animal guidance, or consult a verified technician when you need expert help.
+                {t("subtitle")}
               </p>
             </div>
 
@@ -161,7 +154,7 @@ export default function Home() {
           <div className="group relative min-h-[340px] overflow-hidden rounded-[2rem] border border-white/70 bg-surface-tint shadow-[0_24px_60px_-24px_rgba(20,58,36,0.4)] ring-1 ring-primary/10 sm:min-h-[440px] lg:min-h-full">
             <Image
               src="/images/hero-farm.jpg"
-              alt="Nepali farmer inspecting green terraced rice fields in morning light"
+              alt={t("heroImageAlt")}
               fill
               priority
               sizes="(max-width: 1024px) 100vw, 55vw"
@@ -176,10 +169,10 @@ export default function Home() {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <span className="text-xs font-semibold uppercase tracking-widest text-accent">
-                Simple 4-Step Flow
+                {t("howItWorksLabel")}
               </span>
               <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-                How it works?
+                {t("howItWorksTitle")}
               </h2>
             </div>
           </div>
@@ -195,7 +188,7 @@ export default function Home() {
                     {step.icon}
                   </span>
                   <h3 className="text-base font-bold text-foreground">
-                    {step.number}. {step.title}
+                    {step.title}
                   </h3>
                 </div>
                 <p className="text-sm leading-relaxed text-muted">
@@ -210,17 +203,17 @@ export default function Home() {
         <section className="mt-24">
           <div className="text-center sm:text-left">
             <span className="text-xs font-semibold uppercase tracking-widest text-accent">
-              Community Stories
+              {t("storiesLabel")}
             </span>
             <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-              What Farmers Say?
+              {t("storiesTitle")}
             </h2>
           </div>
 
           <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3">
             {testimonials.map((item) => (
               <article
-                key={item.name}
+                key={item.initials}
                 className="agri-card flex flex-col items-center rounded-3xl px-6 py-8 text-center transition-all duration-200 hover:-translate-y-1 hover:border-accent/40 hover:shadow-[0_20px_40px_-20px_rgba(27,94,56,0.35)]"
               >
                 <div
@@ -231,7 +224,7 @@ export default function Home() {
                 </div>
 
                 <div
-                  aria-label="5 out of 5 stars"
+                  aria-label={t("fiveStarsLabel")}
                   className="mt-4 flex items-center gap-1 text-harvest"
                 >
                   {Array.from({ length: 5 }).map((_, idx) => (
@@ -271,20 +264,20 @@ export default function Home() {
 
             <div className="relative z-10">
               <span className="inline-flex items-center rounded-full border border-white/25 bg-white/10 px-4 py-1 text-xs font-semibold tracking-wide text-emerald-50 backdrop-blur-xs">
-                For Verified Experts
+                {t("techBannerBadge")}
               </span>
               <h2 className="mt-4 text-2xl font-extrabold tracking-tight sm:text-4xl">
-                Are you Technician?
+                {t("techBannerTitle")}
               </h2>
               <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-emerald-100 sm:text-base">
-                Register, get verified and Receive Bookings.
+                {t("techBannerDesc")}
               </p>
               <div className="mt-7">
                 <Link
                   href="/signup?role=technician"
                   className="btn-agri btn-agri-outline inline-flex items-center justify-center gap-2 bg-white px-8 py-3.5 text-sm font-bold text-primary shadow-lg hover:bg-[#f4f9f1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                 >
-                  <span>Join as Technician</span>
+                  <span>{t("techBannerCta")}</span>
                   <svg
                     aria-hidden="true"
                     className="h-4 w-4"
@@ -306,30 +299,7 @@ export default function Home() {
       </main>
 
       {/* Grounded Soil-Forest Footer */}
-      <footer
-        id="contact"
-        className="border-t border-white/10 bg-soil text-emerald-100/85 scroll-mt-24"
-      >
-        <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-          <nav
-            aria-label="Footer navigation"
-            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm font-medium"
-          >
-            {footerLinks.map((link) => (
-              <a
-                key={link.label}
-                href={link.href}
-                className="btn-agri px-4 py-1.5 text-emerald-100/85 hover:bg-white/10 hover:text-white"
-              >
-                {link.label}
-              </a>
-            ))}
-          </nav>
-          <p className="mt-6 text-center text-xs text-emerald-200/60">
-            © 2026 AgriFarm (Agro Clinic). All rights reserved.
-          </p>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

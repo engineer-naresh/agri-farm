@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import {
   PENDING_DIAGNOSIS_KEY,
@@ -46,6 +47,8 @@ function parseDraft(raw: string | null): PendingDiagnosisDraft | null {
 }
 
 export function SignupForm() {
+  const t = useTranslations("signup");
+  const tc = useTranslations("common");
   const router = useRouter();
   const searchParams = useSearchParams();
   const isTechnician = searchParams.get("role") === "technician";
@@ -80,20 +83,20 @@ export function SignupForm() {
 
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail) {
-      setError("Gmail address is required.");
+      setError(t("errEmailRequired"));
       return;
     }
     if (!GMAIL_REGEX.test(normalizedEmail)) {
-      setError("Only @gmail.com email addresses are allowed.");
+      setError(t("errGmailOnly"));
       return;
     }
     if (password.length < 8) {
-      setError("Password must be at least 8 characters long.");
+      setError(t("errPasswordLength"));
       return;
     }
     const compactPhone = phone.replace(/\s+/g, "");
     if (!NEPAL_PHONE_REGEX.test(compactPhone)) {
-      setError("Enter a valid Nepal phone number (+977-XXXXXXXXXX).");
+      setError(t("errPhoneInvalid"));
       return;
     }
 
@@ -121,7 +124,7 @@ export function SignupForm() {
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError("Could not reach the backend server. Please try again.");
+        setError(t("errServerUnreachable"));
       }
     }
   }
@@ -162,7 +165,7 @@ export function SignupForm() {
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
-        setError("Could not continue with Google. Please try again.");
+        setError(t("errGoogleFailed"));
       }
     }
   }
@@ -172,15 +175,13 @@ export function SignupForm() {
       <div className="mb-5">
         <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          {isTechnician ? "Technician Onboarding" : "Join AgriFarm"}
+          {isTechnician ? t("badgeTechnician") : t("badgeFarmer")}
         </span>
         <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Create account
+          {t("title")}
         </h1>
         <p className="mt-1.5 text-sm text-muted">
-          {isTechnician
-            ? "Sign up with your Gmail address. Admin KYC verification follows onboarding."
-            : "Use your Gmail account and Nepal phone number to get started."}
+          {isTechnician ? t("subtitleTechnician") : t("subtitleFarmer")}
         </p>
       </div>
 
@@ -190,8 +191,10 @@ export function SignupForm() {
           className="animate-pop-in mb-4 rounded-2xl border border-accent/35 bg-surface-tint/85 px-4 py-3 text-xs text-foreground"
         >
           <p className="font-semibold text-primary">
-            Diagnosis prompt saved
-            {pendingDraft ? ` (${pendingDraft.imageCount} ${pendingDraft.imageCount === 1 ? "photo" : "photos"})` : ""}
+            {t("draftSaved")}
+            {pendingDraft
+              ? ` ${t("draftSavedPhotos", { count: pendingDraft.imageCount })}`
+              : ""}
           </p>
           {pendingDraft ? (
             <p className="mt-0.5 text-muted">
@@ -199,7 +202,7 @@ export function SignupForm() {
             </p>
           ) : (
             <p className="mt-0.5 text-muted">
-              Finish signing up to view your AI guidance or book a verified technician.
+              {t("draftHint")}
             </p>
           )}
         </div>
@@ -212,7 +215,7 @@ export function SignupForm() {
             htmlFor="signup-email"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            Email
+            {t("emailLabel")}
           </label>
           <input
             id="signup-email"
@@ -227,7 +230,7 @@ export function SignupForm() {
             className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
           <p className="mt-1 text-[11px] text-muted">
-            Required · Only <span className="font-semibold text-primary">@gmail.com</span> addresses are allowed.
+            {t("emailHintPrefix")} <span className="font-semibold text-primary">@gmail.com</span> {t("emailHintSuffix")}
           </p>
         </div>
 
@@ -237,7 +240,7 @@ export function SignupForm() {
             htmlFor="signup-password"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            Password
+            {t("passwordLabel")}
           </label>
           <input
             id="signup-password"
@@ -248,7 +251,7 @@ export function SignupForm() {
               setPassword(e.target.value);
               setError(null);
             }}
-            placeholder="At least 8 characters"
+            placeholder={t("passwordPlaceholder")}
             className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
           <div className="mt-1.5 flex justify-end">
@@ -258,7 +261,7 @@ export function SignupForm() {
               aria-pressed={showPassword}
               className="btn-agri px-2.5 py-0.5 text-xs font-semibold text-primary hover:bg-surface-tint"
             >
-              {showPassword ? "Hide Password" : "Show Password"}
+              {showPassword ? t("hidePassword") : t("showPassword")}
             </button>
           </div>
         </div>
@@ -269,7 +272,7 @@ export function SignupForm() {
             htmlFor="signup-phone"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            Phone No (OTP)
+            {t("phoneLabel")}
           </label>
           <input
             id="signup-phone"
@@ -309,7 +312,7 @@ export function SignupForm() {
           disabled={isSubmitting}
           className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          <span>{isSubmitting ? "Sending OTP..." : "Sign Up"}</span>
+          <span>{isSubmitting ? t("submitting") : t("submitButton")}</span>
           <svg
             aria-hidden="true"
             className="h-4 w-4"
@@ -330,7 +333,7 @@ export function SignupForm() {
       <div className="my-4 flex items-center gap-3">
         <span className="h-px flex-1 bg-border" />
         <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-          Or
+          {tc("or")}
         </span>
         <span className="h-px flex-1 bg-border" />
       </div>
@@ -361,18 +364,18 @@ export function SignupForm() {
           />
         </svg>
         <span>
-          {isGoogleSubmitting ? "Connecting to Google..." : "Continue with Google"}
+          {isGoogleSubmitting ? tc("connectingToGoogle") : tc("continueWithGoogle")}
         </span>
       </button>
 
       {/* Footer login link */}
       <p className="mt-5 text-center text-sm text-muted">
-        Have an account?{" "}
+        {t("haveAccount")}{" "}
         <Link
           href="/login"
           className="font-semibold text-primary underline-offset-4 hover:underline"
         >
-          Login
+          {t("loginLink")}
         </Link>
       </p>
     </div>

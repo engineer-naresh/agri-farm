@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   AiRequestApiItem,
@@ -13,33 +14,16 @@ import {
 } from "@/lib/api";
 import { ProtectedImage } from "@/components/ProtectedImage";
 
-const SEVERITY_STYLES: Record<
-  AiRequestApiItem["severity"],
-  { badge: string; label: string }
-> = {
-  LOW: {
-    badge: "border-emerald-300 bg-emerald-50 text-emerald-800",
-    label: "Low",
-  },
-  MEDIUM: {
-    badge: "border-amber-300 bg-amber-50 text-amber-800",
-    label: "Medium",
-  },
-  HIGH: {
-    badge: "border-orange-300 bg-orange-50 text-orange-800",
-    label: "High",
-  },
-  CRITICAL: {
-    badge: "border-red-300 bg-red-50 text-red-700",
-    label: "Critical",
-  },
-  UNKNOWN: {
-    badge: "border-border bg-background text-muted",
-    label: "Unknown",
-  },
+const SEVERITY_BADGES: Record<AiRequestApiItem["severity"], string> = {
+  LOW: "border-emerald-300 bg-emerald-50 text-emerald-800",
+  MEDIUM: "border-amber-300 bg-amber-50 text-amber-800",
+  HIGH: "border-orange-300 bg-orange-50 text-orange-800",
+  CRITICAL: "border-red-300 bg-red-50 text-red-700",
+  UNKNOWN: "border-border bg-background text-muted",
 };
 
 export function FarmerAiResponseView() {
+  const t = useTranslations("farmerAiResponse");
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedId = searchParams.get("id");
@@ -78,7 +62,7 @@ export function FarmerAiResponseView() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "Failed to load AI diagnosis."
+            : t("errLoad")
         );
       } finally {
         if (active) setLoading(false);
@@ -89,7 +73,7 @@ export function FarmerAiResponseView() {
     return () => {
       active = false;
     };
-  }, [requestedId]);
+  }, [requestedId, t]);
 
   if (loading) {
     return (
@@ -112,17 +96,17 @@ export function FarmerAiResponseView() {
     return (
       <div className="rounded-3xl border border-dashed border-border bg-surface-solid/80 p-10 text-center">
         <h1 className="text-xl font-bold text-foreground">
-          No diagnosis found yet
+          {t("emptyTitle")}
         </h1>
         <p className="mt-2 text-sm text-muted">
-          Upload crop or animal photos from your dashboard to generate an AI response.
+          {t("emptyDesc")}
         </p>
         <div className="mt-5">
           <Link
             href="/dashboard/farmer"
             className="btn-agri btn-agri-primary inline-flex items-center px-6 py-3 text-sm font-semibold text-white"
           >
-            Go to Dashboard
+            {t("goToDashboard")}
           </Link>
         </div>
       </div>
@@ -132,7 +116,8 @@ export function FarmerAiResponseView() {
   const photos = record.images ?? [];
   const safeIdx = Math.min(selectedPhotoIdx, Math.max(photos.length - 1, 0));
   const activePhoto = photos[safeIdx];
-  const severityStyle = SEVERITY_STYLES[record.severity] ?? SEVERITY_STYLES.UNKNOWN;
+  const severityBadge = SEVERITY_BADGES[record.severity] ?? SEVERITY_BADGES.UNKNOWN;
+  const severityLabel = t(`severity.${record.severity ?? "UNKNOWN"}`);
 
   async function handleApprove() {
     if (!record) return;
@@ -144,7 +129,7 @@ export function FarmerAiResponseView() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Failed to approve diagnosis."
+          : t("errApprove")
       );
       setActionTaken(false);
     }
@@ -162,17 +147,17 @@ export function FarmerAiResponseView() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
-            AI Response
+            {t("badge")}
           </span>
           <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-foreground">
-            Preliminary Assessment
+            {t("title")}
           </h1>
         </div>
         <Link
           href="/dashboard/farmer"
           className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-2 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
         >
-          ← New Diagnosis
+          {t("newDiagnosis")}
         </Link>
       </div>
 
@@ -191,13 +176,13 @@ export function FarmerAiResponseView() {
                 alt={activePhoto.name}
                 hasFile={activePhoto.hasFile}
                 className="h-72 w-full object-contain bg-surface-tint/40 sm:h-80"
-                fallbackText="Image preview unavailable — submitted before image storage was enabled."
+                fallbackText={t("previewUnavailable")}
               />
             </button>
             <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-foreground/65 to-transparent px-4 py-3 text-xs font-medium text-white">
               <span className="truncate">{activePhoto.name}</span>
               <span className="shrink-0 rounded-full bg-foreground/65 px-2.5 py-0.5">
-                Photo {safeIdx + 1} of {photos.length}
+                {t("photoOf", { current: safeIdx + 1, total: photos.length })}
               </span>
             </div>
           </div>
@@ -214,7 +199,7 @@ export function FarmerAiResponseView() {
                       ? "border-primary ring-2 ring-primary/25"
                       : "border-border hover:border-accent"
                   }`}
-                  aria-label={`View photo ${idx + 1}: ${photo.name}`}
+                  aria-label={t("viewPhotoAria", { index: idx + 1, name: photo.name })}
                 >
                   <ProtectedImage
                     url={getAiRequestImageUrl(record.id, photo.id)}
@@ -251,14 +236,14 @@ export function FarmerAiResponseView() {
                       rel="noopener noreferrer"
                       className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint px-3.5 py-1.5 text-xs font-semibold text-primary"
                     >
-                      Open Tab
+                      {t("openTab")}
                     </a>
                     <button
                       type="button"
                       onClick={() => setZoomed(false)}
                       className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
                     >
-                      Close
+                      {t("close")}
                     </button>
                   </div>
                 </div>
@@ -279,12 +264,12 @@ export function FarmerAiResponseView() {
       <div className="rounded-3xl border border-border bg-surface-solid/90 p-5 shadow-xs">
         <p className="text-sm text-foreground">
           <span className="font-semibold text-muted">
-            {record.subjectType === "ANIMAL" ? "Animal :" : "Crop :"}
+            {record.subjectType === "ANIMAL" ? t("labelAnimal") : t("labelCrop")}
           </span>{" "}
           <span className="font-semibold text-primary">{record.cropName}</span>
         </p>
         <p className="mt-2 text-sm leading-relaxed text-foreground">
-          <span className="font-semibold text-muted">Description:</span>{" "}
+          <span className="font-semibold text-muted">{t("labelDescription")}</span>{" "}
           {record.description}
         </p>
       </div>
@@ -294,48 +279,48 @@ export function FarmerAiResponseView() {
           role="alert"
           className="animate-pop-in rounded-2xl border border-orange-200 bg-orange-50/90 px-4 py-3 text-xs font-medium text-orange-900"
         >
-          This case appears <span className="font-bold">{severityStyle.label}</span> severity. We strongly recommend booking a KYC-verified technician rather than relying only on AI guidance.
+          {t("highSeverityPrefix")} <span className="font-bold">{severityLabel}</span> {t("highSeveritySuffix")}
         </div>
       )}
 
       <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-sm sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <h2 className="text-base font-bold text-foreground">
-            Disease Condition:{" "}
+            {t("conditionTitle")}{" "}
             <span
-              className={`ml-1.5 inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-bold ${severityStyle.badge}`}
+              className={`ml-1.5 inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-bold ${severityBadge}`}
             >
-              {severityStyle.label}
+              {severityLabel}
             </span>
           </h2>
           {record.status === "RESOLVED" && (
             <span className="rounded-full border border-accent/35 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
-              Approved &amp; Saved
+              {t("approvedBadge")}
             </span>
           )}
         </div>
 
         <dl className="space-y-3 text-sm leading-relaxed">
           <div>
-            <dt className="font-bold text-foreground">Possible problem:</dt>
+            <dt className="font-bold text-foreground">{t("possibleProblem")}</dt>
             <dd className="text-muted">{record.fields.possibleProblem}</dd>
           </div>
           <div>
-            <dt className="font-bold text-foreground">Observations:</dt>
+            <dt className="font-bold text-foreground">{t("observations")}</dt>
             <dd className="text-muted">{record.fields.observations}</dd>
           </div>
           <div>
-            <dt className="font-bold text-foreground">Safe next steps:</dt>
+            <dt className="font-bold text-foreground">{t("safeNextSteps")}</dt>
             <dd className="text-muted">{record.fields.safeNextSteps}</dd>
           </div>
           <div>
-            <dt className="font-bold text-foreground">Missing information:</dt>
+            <dt className="font-bold text-foreground">{t("missingInformation")}</dt>
             <dd className="text-muted">{record.fields.missingInformation}</dd>
           </div>
         </dl>
 
         <p className="mt-5 rounded-2xl border border-border bg-background/80 px-4 py-2.5 text-xs font-medium italic text-muted">
-          This is suggested solution by AI, not confirmed diagnosis.
+          {t("disclaimer")}
         </p>
       </section>
 
@@ -358,7 +343,7 @@ export function FarmerAiResponseView() {
           >
             <polyline points="20 6 9 17 4 12" />
           </svg>
-          <span>{record.status === "RESOLVED" ? "Approved" : "Answer Approved"}</span>
+          <span>{record.status === "RESOLVED" ? t("approvedButton") : t("approveButton")}</span>
         </button>
 
         <button
@@ -366,7 +351,7 @@ export function FarmerAiResponseView() {
           onClick={handleBookTechnician}
           className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white"
         >
-          <span>Book Technician</span>
+          <span>{t("bookTechnician")}</span>
           <svg
             aria-hidden="true"
             className="h-4 w-4"

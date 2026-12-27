@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   ApiError,
@@ -18,144 +19,148 @@ function formatDate(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function describeHopStatus(
-  paymentStatus: string | null | undefined,
-  payoutStatus: string | null | undefined,
-  rejectionReason: string | null | undefined,
-  kind: "ADVANCE" | "FINAL"
-): { label: string; tone: string } | null {
-  if (!paymentStatus) return null;
-  if (paymentStatus === "ADMIN_REJECTED") {
-    return {
-      label: `${kind === "ADVANCE" ? "Advance" : "Final"} rejected${rejectionReason ? `: ${rejectionReason}` : ""}`,
-      tone: "border-red-200 bg-red-50 text-red-800",
-    };
-  }
-  if (paymentStatus === "AWAITING_ADMIN_REVIEW" || paymentStatus === "PENDING") {
-    return {
-      label: `${kind === "ADVANCE" ? "Advance" : "Final"} screenshot awaiting admin review`,
-      tone: "border-amber-200 bg-amber-50 text-amber-900",
-    };
-  }
-  if (paymentStatus === "ADMIN_CONFIRMED" || paymentStatus === "SUCCESS") {
-    if (payoutStatus === "TECH_CONFIRMED" || paymentStatus === "SUCCESS") {
-      return {
-        label:
-          kind === "ADVANCE"
-            ? "Advance verified by technician — chat unlocked"
-            : "Final settlement confirmed by technician",
-        tone: "border-emerald-200 bg-emerald-50 text-emerald-800",
-      };
-    }
-    if (payoutStatus === "SENT_AWAITING_TECH_CONFIRM") {
-      return {
-        label: `Admin transferred ${kind.toLowerCase()} — awaiting technician confirmation`,
-        tone: "border-sky-200 bg-sky-50 text-sky-900",
-      };
-    }
-    if (payoutStatus === "TECH_DISPUTED") {
-      return {
-        label: `Admin re-verifying ${kind.toLowerCase()} payout with technician`,
-        tone: "border-orange-200 bg-orange-50 text-orange-900",
-      };
-    }
-    return {
-      label: `Admin confirmed ${kind.toLowerCase()} — transfer to technician pending`,
-      tone: "border-sky-200 bg-sky-50 text-sky-900",
-    };
-  }
-  return null;
-}
-
-function getStatusMeta(b: BookingApiItem): {
-  label: string;
-  badgeClass: string;
-} {
-  switch (b.status) {
-    case "PENDING_TECHNICIAN":
-      return {
-        label: "Pending technician approval",
-        badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
-      };
-    case "ACCEPTED_AWAITING_ADVANCE":
-      if (b.advancePaymentStatus === "AWAITING_ADMIN_REVIEW") {
-        return {
-          label: "Advance awaiting admin review",
-          badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
-        };
-      }
-      if (b.advancePaymentStatus === "ADMIN_CONFIRMED") {
-        return {
-          label:
-            b.advancePayoutStatus === "SENT_AWAITING_TECH_CONFIRM"
-              ? "Awaiting technician confirmation"
-              : "Admin confirmed · transfer pending",
-          badgeClass: "border-sky-300 bg-sky-50 text-sky-800",
-        };
-      }
-      return {
-        label:
-          b.advancePaymentStatus === "ADMIN_REJECTED"
-            ? "Advance rejected — retry"
-            : "Accepted · pay 20% advance",
-        badgeClass:
-          b.advancePaymentStatus === "ADMIN_REJECTED"
-            ? "border-red-200 bg-red-50 text-red-700"
-            : "border-orange-300 bg-orange-50 text-orange-800",
-      };
-    case "CONFIRMED":
-    case "IN_PROGRESS":
-      return {
-        label: "Confirmed / In progress",
-        badgeClass: "border-primary/30 bg-surface-tint text-primary",
-      };
-    case "COMPLETED":
-      if (b.finalPaid) {
-        return {
-          label: "Completed · Fully settled",
-          badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-800",
-        };
-      }
-      if (b.finalConfirmed) {
-        return {
-          label: "Final confirmed · payout in progress",
-          badgeClass: "border-sky-300 bg-sky-50 text-sky-800",
-        };
-      }
-      if (b.finalPaymentStatus === "AWAITING_ADMIN_REVIEW") {
-        return {
-          label: "Final awaiting admin review",
-          badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
-        };
-      }
-      return {
-        label:
-          b.finalPaymentStatus === "ADMIN_REJECTED"
-            ? "Final rejected — retry"
-            : "Completed · pay 80% final",
-        badgeClass:
-          b.finalPaymentStatus === "ADMIN_REJECTED"
-            ? "border-red-200 bg-red-50 text-red-700"
-            : "border-amber-300 bg-amber-50 text-amber-800",
-      };
-    case "REJECTED":
-    case "EXPIRED":
-    case "CANCELLED":
-    default:
-      return {
-        label: b.status,
-        badgeClass: "border-red-200 bg-red-50 text-red-700",
-      };
-  }
-}
-
 export function FarmerBookingsView() {
+  const t = useTranslations("farmerBookings");
+  const tc = useTranslations("common");
   const [bookings, setBookings] = useState<BookingApiItem[]>([]);
   const [unreadByBookingId, setUnreadByBookingId] = useState<
     Record<string, number>
   >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  function describeHopStatus(
+    paymentStatus: string | null | undefined,
+    payoutStatus: string | null | undefined,
+    rejectionReason: string | null | undefined,
+    kind: "ADVANCE" | "FINAL"
+  ): { label: string; tone: string } | null {
+    if (!paymentStatus) return null;
+    const kindLabel = kind === "ADVANCE" ? t("hop.advance") : t("hop.final");
+    if (paymentStatus === "ADMIN_REJECTED") {
+      return {
+        label: t("hop.rejected", {
+          kind: kindLabel,
+          reason: rejectionReason ? `: ${rejectionReason}` : "",
+        }),
+        tone: "border-red-200 bg-red-50 text-red-800",
+      };
+    }
+    if (paymentStatus === "AWAITING_ADMIN_REVIEW" || paymentStatus === "PENDING") {
+      return {
+        label: t("hop.awaitingAdmin", { kind: kindLabel }),
+        tone: "border-amber-200 bg-amber-50 text-amber-900",
+      };
+    }
+    if (paymentStatus === "ADMIN_CONFIRMED" || paymentStatus === "SUCCESS") {
+      if (payoutStatus === "TECH_CONFIRMED" || paymentStatus === "SUCCESS") {
+        return {
+          label:
+            kind === "ADVANCE" ? t("hop.advanceVerified") : t("hop.finalVerified"),
+          tone: "border-emerald-200 bg-emerald-50 text-emerald-800",
+        };
+      }
+      if (payoutStatus === "SENT_AWAITING_TECH_CONFIRM") {
+        return {
+          label: t("hop.sentAwaitingTech", { kind: kindLabel }),
+          tone: "border-sky-200 bg-sky-50 text-sky-900",
+        };
+      }
+      if (payoutStatus === "TECH_DISPUTED") {
+        return {
+          label: t("hop.disputed", { kind: kindLabel }),
+          tone: "border-orange-200 bg-orange-50 text-orange-900",
+        };
+      }
+      return {
+        label: t("hop.adminConfirmedPending", { kind: kindLabel }),
+        tone: "border-sky-200 bg-sky-50 text-sky-900",
+      };
+    }
+    return null;
+  }
+
+  function getStatusMeta(b: BookingApiItem): {
+    label: string;
+    badgeClass: string;
+  } {
+    switch (b.status) {
+      case "PENDING_TECHNICIAN":
+        return {
+          label: t("status.pendingTechnician"),
+          badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
+        };
+      case "ACCEPTED_AWAITING_ADVANCE":
+        if (b.advancePaymentStatus === "AWAITING_ADMIN_REVIEW") {
+          return {
+            label: t("status.advanceAwaitingReview"),
+            badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
+          };
+        }
+        if (b.advancePaymentStatus === "ADMIN_CONFIRMED") {
+          return {
+            label:
+              b.advancePayoutStatus === "SENT_AWAITING_TECH_CONFIRM"
+                ? t("status.awaitingTechConfirm")
+                : t("status.adminConfirmedPendingTransfer"),
+            badgeClass: "border-sky-300 bg-sky-50 text-sky-800",
+          };
+        }
+        return {
+          label:
+            b.advancePaymentStatus === "ADMIN_REJECTED"
+              ? t("status.advanceRejected")
+              : t("status.acceptedPayAdvance"),
+          badgeClass:
+            b.advancePaymentStatus === "ADMIN_REJECTED"
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-orange-300 bg-orange-50 text-orange-800",
+        };
+      case "CONFIRMED":
+      case "IN_PROGRESS":
+        return {
+          label: t("status.confirmedInProgress"),
+          badgeClass: "border-primary/30 bg-surface-tint text-primary",
+        };
+      case "COMPLETED":
+        if (b.finalPaid) {
+          return {
+            label: t("status.completedSettled"),
+            badgeClass: "border-emerald-300 bg-emerald-50 text-emerald-800",
+          };
+        }
+        if (b.finalConfirmed) {
+          return {
+            label: t("status.finalConfirmedPending"),
+            badgeClass: "border-sky-300 bg-sky-50 text-sky-800",
+          };
+        }
+        if (b.finalPaymentStatus === "AWAITING_ADMIN_REVIEW") {
+          return {
+            label: t("status.finalAwaitingReview"),
+            badgeClass: "border-amber-300 bg-amber-50 text-amber-800",
+          };
+        }
+        return {
+          label:
+            b.finalPaymentStatus === "ADMIN_REJECTED"
+              ? t("status.finalRejected")
+              : t("status.completedPayFinal"),
+          badgeClass:
+            b.finalPaymentStatus === "ADMIN_REJECTED"
+              ? "border-red-200 bg-red-50 text-red-700"
+              : "border-amber-300 bg-amber-50 text-amber-800",
+        };
+      case "REJECTED":
+      case "EXPIRED":
+      case "CANCELLED":
+      default:
+        return {
+          label: b.status,
+          badgeClass: "border-red-200 bg-red-50 text-red-700",
+        };
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -170,14 +175,14 @@ export function FarmerBookingsView() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "Please log in as a Farmer to view bookings."
+            : t("loginError")
         );
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     let active = true;
@@ -215,10 +220,10 @@ export function FarmerBookingsView() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-            My Bookings
+            {t("title")}
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Track bookings, screenshot verification, and technician payout confirmations.
+            {t("subtitle")}
           </p>
         </div>
 
@@ -226,7 +231,7 @@ export function FarmerBookingsView() {
           href="/dashboard/farmer/book-technician"
           className="btn-agri btn-agri-primary px-5 py-2.5 text-sm font-semibold text-white"
         >
-          + New Booking
+          {t("newBooking")}
         </Link>
       </div>
 
@@ -242,21 +247,21 @@ export function FarmerBookingsView() {
             href="/login"
             className="btn-agri btn-agri-primary mt-4 inline-flex px-6 py-2.5 text-sm font-semibold text-white"
           >
-            Go to Login
+            {tc("goToLogin")}
           </Link>
         </div>
       ) : bookings.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center">
-          <h2 className="text-lg font-bold text-foreground">No bookings yet</h2>
+          <h2 className="text-lg font-bold text-foreground">{t("emptyTitle")}</h2>
           <p className="mx-auto mt-1.5 max-w-md text-sm text-muted">
-            Book a verified technician to start a live consultation chat.
+            {t("emptyDesc")}
           </p>
           <div className="mt-5">
             <Link
               href="/dashboard/farmer/book-technician"
               className="btn-agri btn-agri-primary inline-flex px-6 py-3 text-sm font-semibold text-white"
             >
-              Book Technician
+              {t("bookTechnician")}
             </Link>
           </div>
         </div>
@@ -304,15 +309,14 @@ export function FarmerBookingsView() {
                     </h2>
                     <p className="text-xs text-muted">
                       {booking.technicianSpecialization} ·{" "}
-                      {booking.technicianDistrict} · Fee Rs{" "}
-                      {booking.consultationFeeSnapshot}
+                      {booking.technicianDistrict} ·{" "}
+                      {t("feeLabel", { amount: booking.consultationFeeSnapshot })}
                       {booking.images.length > 0 && (
                         <>
                           {" "}
                           ·{" "}
                           <span className="font-semibold text-primary">
-                            {booking.images.length}{" "}
-                            {booking.images.length === 1 ? "photo" : "photos"} attached
+                            {t("photosAttached", { count: booking.images.length })}
                           </span>
                         </>
                       )}
@@ -343,8 +347,8 @@ export function FarmerBookingsView() {
                       className="btn-agri btn-agri-primary px-6 py-2.5 text-xs font-semibold text-white"
                     >
                       {booking.advancePaymentStatus === "ADMIN_REJECTED"
-                        ? `Retry 20% Advance (Rs ${booking.advanceAmount})`
-                        : `Pay 20% Advance (Rs ${booking.advanceAmount})`}
+                        ? t("retryAdvance", { amount: booking.advanceAmount })
+                        : t("payAdvance", { amount: booking.advanceAmount })}
                     </Link>
                   )}
 
@@ -364,10 +368,10 @@ export function FarmerBookingsView() {
                             <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
                           </span>
                         )}
-                        <span>Open Chat</span>
+                        <span>{t("openChat")}</span>
                         {unreadCount > 0 && (
                           <span
-                            aria-label={`${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"}`}
+                            aria-label={t("unreadMessages", { count: unreadCount })}
                             className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
                           >
                             {unreadCount}
@@ -385,8 +389,8 @@ export function FarmerBookingsView() {
                       className="btn-agri btn-agri-primary px-6 py-2.5 text-xs font-semibold text-white"
                     >
                       {booking.finalPaymentStatus === "ADMIN_REJECTED"
-                        ? `Retry 80% Final (Rs ${booking.finalAmount})`
-                        : `Pay 80% Final (Rs ${booking.finalAmount})`}
+                        ? t("retryFinal", { amount: booking.finalAmount })
+                        : t("payFinal", { amount: booking.finalAmount })}
                     </Link>
                   )}
 
@@ -397,7 +401,7 @@ export function FarmerBookingsView() {
                       )}`}
                       className="btn-agri btn-agri-primary px-5 py-2 text-xs font-semibold text-white"
                     >
-                      Rebook Technician
+                      {t("rebook")}
                     </Link>
                   )}
 
@@ -406,7 +410,7 @@ export function FarmerBookingsView() {
                       href="/dashboard/farmer/book-technician"
                       className="btn-agri btn-agri-outline border border-primary/35 bg-surface-solid px-5 py-2 text-xs font-semibold text-primary hover:bg-surface-tint"
                     >
-                      Book Another Technician
+                      {t("bookAnother")}
                     </Link>
                   )}
                 </div>

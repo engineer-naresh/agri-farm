@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import {
   ChatComposer,
@@ -27,6 +28,7 @@ function formatTime(iso: string): string {
 }
 
 export function TechnicianChatView() {
+  const t = useTranslations("techChat");
   const searchParams = useSearchParams();
   const bookingIdParam = searchParams.get("bookingId");
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -72,7 +74,7 @@ export function TechnicianChatView() {
           setError(
             err instanceof ApiError
               ? err.message
-              : "Please log in as a Technician to view live chats."
+              : t("loginError")
           );
           setLoadingRooms(false);
         });
@@ -84,7 +86,7 @@ export function TechnicianChatView() {
       active = false;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (!activeBookingId) return;
@@ -169,7 +171,7 @@ export function TechnicianChatView() {
           setMessages((prev) => [...prev, res.message]);
         } catch (err) {
           setChatError(
-            err instanceof ApiError ? err.message : "Failed to send image."
+            err instanceof ApiError ? err.message : t("sendImageError")
           );
           return { ok: false, remainingImages: images.slice(i) };
         }
@@ -178,7 +180,7 @@ export function TechnicianChatView() {
       return { ok: true, remainingImages: [] };
     } catch (err) {
       setChatError(
-        err instanceof ApiError ? err.message : "Failed to send message."
+        err instanceof ApiError ? err.message : t("sendMsgError")
       );
       return { ok: false, remainingImages: images };
     } finally {
@@ -193,7 +195,7 @@ export function TechnicianChatView() {
 
     const note = outcomeNote.trim();
     if (!note) {
-      setError("Write an outcome note before marking complete.");
+      setError(t("outcomeRequired"));
       return;
     }
 
@@ -206,12 +208,10 @@ export function TechnicianChatView() {
             : r
         )
       );
-      setStatusNote(
-        "Consultation marked COMPLETED in Supabase. Farmer can now settle the final 80%."
-      );
+      setStatusNote(t("completeSuccess"));
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to complete booking."
+        err instanceof ApiError ? err.message : t("completeError")
       );
     }
   }
@@ -229,18 +229,17 @@ export function TechnicianChatView() {
     return (
       <div className="rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center">
         <h1 className="text-xl font-bold text-foreground">
-          {error ? "Login required for live chat" : "No active consultations yet"}
+          {error ? t("emptyTitleLogin") : t("emptyTitle")}
         </h1>
         <p className="mt-2 text-sm text-muted">
-          {error ??
-            "Accept a booking request and wait for the farmer's 20% advance payment to open chat."}
+          {error ?? t("emptyDesc")}
         </p>
         <div className="mt-5">
           <Link
             href={error ? "/login" : "/dashboard/technician"}
             className="btn-agri btn-agri-primary inline-flex px-6 py-3 text-sm font-semibold text-white"
           >
-            {error ? "Go to Login" : "Go to Dashboard"}
+            {error ? t("goToLogin") : t("goToDashboard")}
           </Link>
         </div>
       </div>
@@ -254,11 +253,11 @@ export function TechnicianChatView() {
       <aside className="rounded-3xl border border-border bg-surface-solid/80 p-3.5">
         <div className="mb-3 flex items-center justify-between px-2">
           <h1 className="text-base font-extrabold text-foreground">
-            Consultations
+            {t("consultations")}
           </h1>
           <span className="inline-flex items-center gap-1 rounded-full bg-surface-tint px-2 py-0.5 text-[10px] font-semibold text-primary">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
-            Live
+            {t("live")}
           </span>
         </div>
 
@@ -292,7 +291,7 @@ export function TechnicianChatView() {
                   <div className="flex shrink-0 items-center gap-1.5">
                     {room.finalPaid && (
                       <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                        Paid
+                        {t("paid")}
                       </span>
                     )}
                     {hasUnread && (
@@ -302,7 +301,7 @@ export function TechnicianChatView() {
                           <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
                         </span>
                         <span
-                          aria-label={`${room.unreadCount} unread messages`}
+                          aria-label={t("unreadMessages", { count: room.unreadCount ?? 0 })}
                           className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
                         >
                           {room.unreadCount}
@@ -316,7 +315,7 @@ export function TechnicianChatView() {
                     hasUnread ? "font-semibold text-foreground" : "text-muted"
                   }`}
                 >
-                  {room.lastMessage ?? "Open conversation"}
+                  {room.lastMessage ?? t("openConversation")}
                 </p>
               </button>
             );
@@ -333,7 +332,7 @@ export function TechnicianChatView() {
                   {activeRoom.farmerName}
                 </h2>
                 <p className="text-xs text-muted">
-                  Synced live with Supabase Postgres
+                  {t("syncedLive")}
                 </p>
               </div>
               <span
@@ -344,14 +343,14 @@ export function TechnicianChatView() {
                 }`}
               >
                 {activeRoom.finalPaid
-                  ? "PAID"
+                  ? t("paid")
                   : activeRoom.bookingStatus.replaceAll("_", " ")}
               </span>
             </div>
 
             {activeRoom.farmerNote && (
               <div className="border-b border-border/70 bg-background/60 px-5 py-2.5 text-xs text-muted">
-                <span className="font-semibold text-primary">Case:</span>{" "}
+                <span className="font-semibold text-primary">{t("caseLabel")}</span>{" "}
                 {activeRoom.farmerNote}
               </div>
             )}
@@ -359,7 +358,7 @@ export function TechnicianChatView() {
             <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
               {messages.length === 0 ? (
                 <p className="py-10 text-center text-xs text-muted">
-                  No messages yet. Send the first reply!
+                  {t("noMessages")}
                 </p>
               ) : (
                 messages.map((msg) => {
@@ -413,8 +412,8 @@ export function TechnicianChatView() {
               key={activeBookingId ?? "empty"}
               disabled={false}
               sending={sending}
-              placeholder="Write advice or reply..."
-              ariaLabel="Technician chat message"
+              placeholder={t("composerPlaceholder")}
+              ariaLabel={t("composerAriaLabel")}
               onSend={handleSend}
               onValidationError={setChatError}
             />
@@ -422,7 +421,7 @@ export function TechnicianChatView() {
 
           <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs">
             <h2 className="text-base font-bold text-foreground">
-              Resolution &amp; Final Settlement
+              {t("resolutionTitle")}
             </h2>
             <textarea
               rows={3}
@@ -432,7 +431,7 @@ export function TechnicianChatView() {
                 setOutcomeNote(e.target.value);
                 setError(null);
               }}
-              placeholder="Summarize diagnosis, safe treatment guidance, and follow-up plan..."
+              placeholder={t("resolutionPlaceholder")}
               className="mt-3 w-full resize-none rounded-2xl border border-border bg-background/80 px-4 py-2.5 text-sm text-foreground outline-none disabled:opacity-75 focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
             />
 
@@ -454,11 +453,11 @@ export function TechnicianChatView() {
                   onClick={handleMarkComplete}
                   className="btn-agri btn-agri-primary px-6 py-2.5 text-sm font-semibold text-white"
                 >
-                  Mark Complete &amp; Request Final 80%
+                  {t("markCompleteBtn")}
                 </button>
               ) : (
                 <span className="inline-flex items-center rounded-full border border-emerald-300 bg-emerald-50 px-4 py-1.5 text-xs font-semibold text-emerald-800">
-                  ✓ Completed
+                  {t("completedBadge")}
                 </span>
               )}
             </div>
@@ -467,10 +466,10 @@ export function TechnicianChatView() {
       ) : (
         <section className="flex min-h-[430px] flex-col items-center justify-center rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center">
           <h2 className="text-lg font-bold text-foreground">
-            Select a consultation
+            {t("selectTitle")}
           </h2>
           <p className="mt-1.5 max-w-sm text-sm text-muted">
-            Choose a conversation from the Consultations list to read messages and reply.
+            {t("selectDesc")}
           </p>
         </section>
       )}

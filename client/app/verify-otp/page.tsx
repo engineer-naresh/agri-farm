@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { OtpVerifyForm } from "@/components/OtpVerifyForm";
 
 export const metadata: Metadata = {
@@ -28,7 +30,10 @@ function OtpFormFallback() {
   );
 }
 
-export default function VerifyOtpPage() {
+export default async function VerifyOtpPage() {
+  const t = await getTranslations("otp");
+  const tc = await getTranslations("common");
+
   return (
     <div className="agri-contour-bg flex min-h-screen flex-col items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
       <div className="w-full max-w-5xl">
@@ -59,12 +64,15 @@ export default function VerifyOtpPage() {
             </span>
           </Link>
 
-          <Link
-            href="/signup"
-            className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-4 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
-          >
-            ← Back to Sign Up
-          </Link>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
+            <Link
+              href="/signup"
+              className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-4 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
+            >
+              ← {tc("backToSignup")}
+            </Link>
+          </div>
         </div>
 
         {/* Split Card */}
@@ -82,10 +90,10 @@ export default function VerifyOtpPage() {
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#123320]/80 via-[#123320]/25 to-transparent" />
             <div className="absolute inset-x-0 bottom-0 p-6 text-white">
               <p className="text-xs font-semibold uppercase tracking-widest text-emerald-200">
-                Secure SMS Verification
+                {t("sideLabel")}
               </p>
               <p className="mt-1.5 text-lg font-bold leading-snug sm:text-xl">
-                Protecting farmer &amp; technician accounts with one-time verification.
+                {t("sideTitle")}
               </p>
             </div>
           </div>

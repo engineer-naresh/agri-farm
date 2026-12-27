@@ -9,6 +9,12 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite"
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png"]);
 
+type AiResponseLanguage = "ne" | "en";
+
+function normalizeLanguage(value: unknown): AiResponseLanguage {
+  return value === "en" ? "en" : "ne";
+}
+
 interface ParsedAiJson {
   severity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "UNKNOWN";
   recommendTechnician: boolean;
@@ -66,15 +72,28 @@ async function callGeminiDiagnosis(input: {
   cropName: string;
   subjectType: string;
   description: string;
+  language: AiResponseLanguage;
   images: Array<{ mimeType: string; base64: string }>;
 }): Promise<{ parsed: ParsedAiJson; raw: unknown }> {
+  const languageInstruction =
+    input.language === "ne"
+      ? [
+          "IMPORTANT LANGUAGE REQUIREMENT: Write all values for possibleProblem, observations, safeNextSteps, and missingInformation strictly in simple, natural, everyday Nepali (Devanagari script) that a local Nepali farmer can easily read and understand.",
+          "Avoid difficult Sanskrit or overly academic words. Use common Nepali farming terms (e.g., पात, डाँठ, दाग, किरा, ढुसी, मल, पानी, लक्षण, प्रविधिज्ञ).",
+          "Keep the JSON keys and the severity enum value (LOW, MEDIUM, HIGH, or CRITICAL) strictly in English.",
+        ]
+      : [
+          "Write all values for possibleProblem, observations, safeNextSteps, and missingInformation in clear, simple English suitable for farmers in Nepal.",
+        ];
+
   const prompt = [
     "You are an agricultural preliminary triage assistant for farmers in Nepal.",
     "Never claim a confirmed diagnosis. Recommend a verified technician for HIGH or CRITICAL cases.",
+    ...languageInstruction,
     `Subject type: ${input.subjectType}`,
     `Crop/Animal: ${input.cropName}`,
     `Farmer description: ${input.description}`,
-    'Respond ONLY with strict JSON (no markdown fences) matching this exact schema:',
+    "Respond ONLY with strict JSON (no markdown fences) matching this exact schema:",
     '{"severity":"LOW|MEDIUM|HIGH|CRITICAL","recommendTechnician":boolean,"confidence":number,"possibleProblem":"string","observations":"string","safeNextSteps":"string","missingInformation":"string"}',
   ].join("\n");
 
@@ -131,27 +150,35 @@ async function callGeminiDiagnosis(input: {
       ? obj.confidence
       : null;
 
+  const isNepali = input.language === "ne";
+
   return {
     parsed: {
       severity,
       recommendTechnician,
       confidence,
       possibleProblem:
-        typeof obj.possibleProblem === "string"
-          ? obj.possibleProblem
-          : "Possible issue requires further inspection.",
+        typeof obj.possibleProblem === "string" && obj.possibleProblem.trim()
+          ? obj.possibleProblem.trim()
+          : isNepali
+            ? "सम्भावित समस्याको लागि थप जाँच आवश्यक छ।"
+            : "Possible issue requires further inspection.",
       observations:
-        typeof obj.observations === "string"
-          ? obj.observations
+        typeof obj.observations === "string" && obj.observations.trim()
+          ? obj.observations.trim()
           : input.description,
       safeNextSteps:
-        typeof obj.safeNextSteps === "string"
-          ? obj.safeNextSteps
-          : "Monitor closely and consult a verified technician before applying treatments.",
+        typeof obj.safeNextSteps === "string" && obj.safeNextSteps.trim()
+          ? obj.safeNextSteps.trim()
+          : isNepali
+            ? "अवस्था नजिकबाट हेर्नुहोस् र कुनै पनि औषधि वा विषादी हाल्नुअघि प्रमाणित कृषि प्रविधिज्ञसँग सल्लाह लिनुहोस्।"
+            : "Monitor closely and consult a verified technician before applying treatments.",
       missingInformation:
-        typeof obj.missingInformation === "string"
-          ? obj.missingInformation
-          : "Duration of symptoms and recent weather or feed changes.",
+        typeof obj.missingInformation === "string" && obj.missingInformation.trim()
+          ? obj.missingInformation.trim()
+          : isNepali
+            ? "लक्षण सुरु भएको समय र हालको मौसम वा पानी/दाना परिवर्तनको जानकारी।"
+            : "Duration of symptoms and recent weather or feed changes.",
     },
     raw,
   };
@@ -206,6 +233,7 @@ export async function createAiRequest(
         cropCode?: unknown;
         description?: unknown;
         images?: unknown;
+        language?: unknown;
       }
     | undefined;
 
@@ -213,6 +241,7 @@ export async function createAiRequest(
     typeof body?.cropCode === "string" ? body.cropCode.trim().toUpperCase() : "";
   const description =
     typeof body?.description === "string" ? body.description.trim() : "";
+  const language = normalizeLanguage(body?.language);
   const rawImages = Array.isArray(body?.images) ? body.images : [];
 
   if (!cropCode) {
@@ -324,6 +353,7 @@ export async function createAiRequest(
       cropName: crop.name,
       subjectType: crop.subject_type,
       description,
+      language,
       images: images.map((i) => ({ mimeType: i.mimeType, base64: i.base64 })),
     });
 
@@ -339,7 +369,7 @@ export async function createAiRequest(
         severity, recommend_technician, confidence, status, raw_response, created_at
       )
       VALUES (
-        gen_random_uuid(), :requestId, 'GEMINI', :model, 'v1', :answerText,
+        gen_random_uuid(), :requestId, 'GEMINI', :model, :promptVersion, :answerText,
         :severity, :recommendTechnician, :confidence, 'SUCCESS', CAST(:raw AS jsonb), NOW()
       )
       `,
@@ -347,6 +377,7 @@ export async function createAiRequest(
         replacements: {
           requestId,
           model: GEMINI_MODEL,
+          promptVersion: language === "ne" ? "v2-ne" : "v2-en",
           answerText,
           severity: parsed.severity,
           recommendTechnician: parsed.recommendTechnician,

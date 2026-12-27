@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { ReactNode, useEffect, useState } from "react";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import { clearAuthSession, getDashboardPathForRole } from "@/lib/auth";
 import {
   ADMIN_DATA_UPDATED_EVENT,
@@ -25,6 +27,8 @@ export function AdminShell({
   activeKey: AdminNavKey;
   children: ReactNode;
 }) {
+  const t = useTranslations("adminShell");
+  const tc = useTranslations("common");
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authState, setAuthState] = useState<
@@ -106,7 +110,7 @@ export function AdminShell({
   }> = [
     {
       key: "dashboard",
-      label: "Dashboard",
+      label: t("dashboard"),
       href: "/dashboard/admin",
       badge: 0,
       icon: (
@@ -120,7 +124,7 @@ export function AdminShell({
     },
     {
       key: "verification",
-      label: "Technician Verification",
+      label: t("verification"),
       href: "/dashboard/admin/verification",
       badge: pendingTechCount,
       icon: (
@@ -132,7 +136,7 @@ export function AdminShell({
     },
     {
       key: "records",
-      label: "Users / Bookings / Payments",
+      label: t("records"),
       href: "/dashboard/admin/records",
       badge: pendingQrCount,
       icon: (
@@ -143,7 +147,7 @@ export function AdminShell({
     },
     {
       key: "payment-settings",
-      label: "Payment Settings",
+      label: t("paymentSettings"),
       href: "/dashboard/admin/payment-settings",
       badge: 0,
       icon: (
@@ -159,7 +163,7 @@ export function AdminShell({
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between gap-6">
-      <nav aria-label="Admin navigation" className="flex flex-col gap-1.5">
+      <nav aria-label={t("navLabel")} className="flex flex-col gap-1.5">
         {navItems.map((item) => {
           const active = activeKey === item.key;
           return (
@@ -179,7 +183,7 @@ export function AdminShell({
               </span>
               {item.badge > 0 && (
                 <span
-                  aria-label={`${item.badge} pending`}
+                  aria-label={t("pending", { count: item.badge })}
                   className={`inline-flex min-w-[20px] shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
                     active ? "bg-white/25 text-white" : "bg-harvest text-white"
                   }`}
@@ -203,7 +207,7 @@ export function AdminShell({
             <polyline points="16 17 21 12 16 7" />
             <line x1="21" y1="12" x2="9" y2="12" />
           </svg>
-          <span>Logout</span>
+          <span>{tc("logout")}</span>
         </button>
       </div>
     </div>
@@ -239,36 +243,40 @@ export function AdminShell({
               </span>
             </Link>
 
-            <span className="hidden rounded-full border border-primary/25 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary lg:inline-flex">
-              Admin Operations Portal{adminEmail ? ` · ${adminEmail}` : ""}
-            </span>
+            <div className="flex items-center gap-2.5">
+              <LanguageSwitcher compact className="lg:hidden" />
+              <LanguageSwitcher className="hidden lg:inline-flex" />
+              <span className="hidden rounded-full border border-primary/25 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary lg:inline-flex">
+                {t("portalBadge")}{adminEmail ? ` · ${adminEmail}` : ""}
+              </span>
 
-            <button
-              type="button"
-              onClick={() => setMobileOpen((prev) => !prev)}
-              aria-expanded={mobileOpen}
-              aria-label="Toggle admin sidebar"
-              className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
-            >
-              {totalAlerts > 0 && !mobileOpen && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"
-                />
-              )}
-              {mobileOpen ? (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
-                </svg>
-              ) : (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M4 7h16" />
-                  <path d="M4 12h16" />
-                  <path d="M4 17h16" />
-                </svg>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setMobileOpen((prev) => !prev)}
+                aria-expanded={mobileOpen}
+                aria-label={t("toggleSidebar")}
+                className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
+              >
+                {totalAlerts > 0 && !mobileOpen && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"
+                  />
+                )}
+                {mobileOpen ? (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M18 6 6 18" />
+                    <path d="m6 6 12 12" />
+                  </svg>
+                ) : (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M4 7h16" />
+                    <path d="M4 12h16" />
+                    <path d="M4 17h16" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
 
           {mobileOpen && (
@@ -285,21 +293,21 @@ export function AdminShell({
             <main className="min-w-0 px-1 py-1 sm:px-2">
               {authState === "checking" ? (
                 <div className="flex min-h-[320px] items-center justify-center rounded-3xl border border-border bg-surface-solid/80 p-8 text-sm font-medium text-muted">
-                  Verifying admin session...
+                  {t("verifyingSession")}
                 </div>
               ) : authState === "offline" ? (
                 <div className="flex min-h-[320px] flex-col items-center justify-center rounded-3xl border border-amber-300 bg-amber-50/80 p-8 text-center">
                   <h2 className="text-lg font-bold text-foreground">
-                    Backend server required
+                    {t("backendRequiredTitle")}
                   </h2>
                   <p className="mt-1.5 max-w-md text-sm text-muted">
-                    Could not verify your Admin session because the backend API is unreachable. Start the backend server on port 4000, then sign in.
+                    {t("backendRequiredBody")}
                   </p>
                   <Link
                     href="/login"
                     className="btn-agri btn-agri-primary mt-5 px-6 py-2.5 text-sm font-semibold text-white"
                   >
-                    Go to Login
+                    {tc("goToLogin")}
                   </Link>
                 </div>
               ) : (

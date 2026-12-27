@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import {
   ApiError,
@@ -27,28 +28,30 @@ function formatDate(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function getStatusPill(status: string): { label: string; className: string } {
-  switch (status) {
-    case "PENDING_TECHNICIAN":
-      return { label: "Pending", className: "border-amber-300 bg-amber-50 text-amber-800" };
-    case "ACCEPTED_AWAITING_ADVANCE":
-      return { label: "Awaiting 20%", className: "border-orange-300 bg-orange-50 text-orange-800" };
-    case "CONFIRMED":
-    case "IN_PROGRESS":
-      return { label: "Confirmed", className: "border-primary/30 bg-surface-tint text-primary" };
-    case "COMPLETED":
-      return { label: "Completed", className: "border-emerald-300 bg-emerald-50 text-emerald-800" };
-    default:
-      return { label: status, className: "border-red-200 bg-red-50 text-red-700" };
-  }
-}
-
 export function TechnicianDashboardView({
   defaultTab = "requests",
 }: {
   defaultTab?: DashboardTab;
 }) {
+  const t = useTranslations("techDashboard");
+  const tc = useTranslations("common");
   const router = useRouter();
+
+  function getStatusPill(status: string): { label: string; className: string } {
+    switch (status) {
+      case "PENDING_TECHNICIAN":
+        return { label: t("status.pending"), className: "border-amber-300 bg-amber-50 text-amber-800" };
+      case "ACCEPTED_AWAITING_ADVANCE":
+        return { label: t("status.awaitingAdvance"), className: "border-orange-300 bg-orange-50 text-orange-800" };
+      case "CONFIRMED":
+      case "IN_PROGRESS":
+        return { label: t("status.confirmed"), className: "border-primary/30 bg-surface-tint text-primary" };
+      case "COMPLETED":
+        return { label: t("status.completed"), className: "border-emerald-300 bg-emerald-50 text-emerald-800" };
+      default:
+        return { label: status, className: "border-red-200 bg-red-50 text-red-700" };
+    }
+  }
   const [activeTab, setActiveTab] = useState<DashboardTab>(defaultTab);
   const [bookings, setBookings] = useState<BookingApiItem[]>([]);
   const [incomingPayments, setIncomingPayments] = useState<
@@ -93,14 +96,14 @@ export function TechnicianDashboardView({
         setError(
           err instanceof ApiError
             ? err.message
-            : "Please log in as a Technician to view bookings."
+            : t("loginError")
         );
         setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [reloadKey]);
+  }, [reloadKey, t]);
 
   useEffect(() => {
     let active = true;
@@ -146,10 +149,10 @@ export function TechnicianDashboardView({
         );
         return;
       }
-      setFeedback(`Confirmed Rs ${payout.amount} final net payout.`);
+      setFeedback(t("confirmedFinal", { amount: payout.amount }));
       setReloadKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to confirm payout.");
+      setError(err instanceof ApiError ? err.message : t("confirmFailed"));
     } finally {
       setBusyId(null);
     }
@@ -158,7 +161,7 @@ export function TechnicianDashboardView({
   async function handleSubmitDispute() {
     if (!disputeTarget) return;
     if (!disputeReason.trim()) {
-      setError("Please explain why the transfer could not be verified.");
+      setError(t("disputeReasonRequired"));
       return;
     }
     setError(null);
@@ -166,12 +169,12 @@ export function TechnicianDashboardView({
     setBusyId(disputeTarget.id);
     try {
       await disputeTechnicianPayoutApi(disputeTarget.id, disputeReason.trim());
-      setFeedback("Dispute reported to admin. Admin will re-check and re-transfer with updated proof.");
+      setFeedback(t("disputeSubmitted"));
       setDisputeTarget(null);
       setDisputeReason("");
       setReloadKey((k) => k + 1);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to submit dispute.");
+      setError(err instanceof ApiError ? err.message : t("disputeFailed"));
     } finally {
       setBusyId(null);
     }
@@ -197,16 +200,16 @@ export function TechnicianDashboardView({
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-3xl border border-border bg-surface-solid/90 p-5 shadow-xs">
-          <span className="text-xs font-semibold text-muted">New Requests</span>
+          <span className="text-xs font-semibold text-muted">{t("statNewRequests")}</span>
           <p className="mt-2 text-3xl font-extrabold text-foreground">{newRequests}</p>
         </div>
         <div className="rounded-3xl border border-border bg-surface-solid/90 p-5 shadow-xs">
-          <span className="text-xs font-semibold text-muted">Problems Solved</span>
+          <span className="text-xs font-semibold text-muted">{t("statSolved")}</span>
           <p className="mt-2 text-3xl font-extrabold text-foreground">{solved}</p>
         </div>
         <div className="rounded-3xl border border-border bg-surface-solid/90 p-5 shadow-xs">
           <span className="text-xs font-semibold text-muted">
-            Confirmed Net Earnings (Rs)
+            {t("statEarnings")}
           </span>
           <p className="mt-2 text-3xl font-extrabold text-foreground">
             Rs {confirmedNetEarnings}
@@ -219,17 +222,17 @@ export function TechnicianDashboardView({
           [
             {
               key: "requests",
-              label: "Requests",
+              label: t("tabRequests"),
               badge: newRequests,
-              badgeLabel: `${newRequests} pending booking ${newRequests === 1 ? "request" : "requests"}`,
+              badgeLabel: t("pendingRequestsBadge", { count: newRequests }),
             },
             {
               key: "payouts",
-              label: "Payouts",
+              label: t("tabPayouts"),
               badge: pendingPayoutCount,
-              badgeLabel: `${pendingPayoutCount} pending payout ${pendingPayoutCount === 1 ? "confirmation" : "confirmations"}`,
+              badgeLabel: t("pendingPayoutsBadge", { count: pendingPayoutCount }),
             },
-            { key: "history", label: "History", badge: 0, badgeLabel: "" },
+            { key: "history", label: t("tabHistory"), badge: 0, badgeLabel: "" },
           ] as const
         ).map((tab) => {
           const isActive = activeTab === tab.key;
@@ -288,13 +291,15 @@ export function TechnicianDashboardView({
       ) : activeTab === "payouts" ? (
         <div className="space-y-4">
           <div className="rounded-2xl border border-amber-300 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-900">
-            Always verify the money actually arrived in your wallet or bank account before clicking <span className="font-bold">Confirm Received</span>. On <span className="font-bold">FINAL</span> payouts, the platform keeps 20% and transfers 80% to you.
+            {t("payoutNotePrefix")}
+            <span className="font-bold">{t("payoutNoteConfirm")}</span>
+            {t("payoutNoteSuffix")}
           </div>
 
           {incomingPayments.length > 0 && (
             <div className="space-y-3">
               <h2 className="text-sm font-bold text-foreground">
-                Verified by Admin — Transfer Pending
+                {t("pendingTransferHeading")}
               </h2>
               {incomingPayments.map((inc) => (
                 <article
@@ -304,13 +309,13 @@ export function TechnicianDashboardView({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <p className="text-sm font-bold text-foreground">
-                        Expected Rs {inc.technicianPayoutAmount}{" "}
+                        {t("expectedAmount", { amount: inc.technicianPayoutAmount })}{" "}
                         <span className="font-normal text-muted">
-                          · {inc.paymentType} from {inc.farmerName} ({inc.provider})
+                          · {inc.paymentType} · {inc.farmerName} ({inc.provider})
                         </span>
                       </p>
                       <p className="text-muted">
-                        Admin confirmed farmer&apos;s payment screenshot and is preparing your payout transfer.
+                        {t("pendingTransferDesc")}
                       </p>
                     </div>
                     {inc.hasScreenshot && (
@@ -318,14 +323,14 @@ export function TechnicianDashboardView({
                         type="button"
                         onClick={() =>
                           setPreviewProof({
-                            title: `Farmer Payment Screenshot · Rs ${inc.grossAmount}`,
-                            subtitle: `${inc.farmerName} · ${inc.paymentType} · Verified by Admin`,
+                            title: t("farmerShotTitle", { amount: inc.grossAmount }),
+                            subtitle: `${inc.farmerName} · ${inc.paymentType} · ${t("verifiedByAdmin")}`,
                             url: getPaymentScreenshotUrl(inc.paymentId),
                           })
                         }
                         className="btn-agri btn-agri-outline border border-primary/30 bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary"
                       >
-                        View Farmer Screenshot
+                        {t("viewFarmerShot")}
                       </button>
                     )}
                   </div>
@@ -336,7 +341,7 @@ export function TechnicianDashboardView({
 
           {payouts.length === 0 && incomingPayments.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-border bg-surface-solid/90 px-6 py-12 text-center text-sm text-muted">
-              No payout transfers from admin yet.
+              {t("noPayouts")}
             </div>
           ) : (
             <div className="space-y-3">
@@ -350,19 +355,23 @@ export function TechnicianDashboardView({
                       <p className="text-sm font-bold text-foreground">
                         Rs {payout.amount}{" "}
                         <span className="font-normal text-muted">
-                          · {payout.paymentType} payout from Admin ({payout.payoutMethod})
+                          · {t("payoutFromAdmin", { type: payout.paymentType, method: payout.payoutMethod })}
                         </span>
                       </p>
                       <p className="text-xs text-muted">
-                        Farmer: {payout.farmerName} · Booking{" "}
+                        {t("farmerPrefix")} {payout.farmerName} · {t("bookingPrefix")}{" "}
                         <span className="font-mono">{payout.bookingId.slice(0, 8)}</span>{" "}
                         · {formatDate(payout.sentAt)}
                       </p>
                       {payout.paymentType === "FINAL" && (
                         <p className="text-[11px] text-muted">
-                          Gross Rs {payout.grossAmount} &minus; {payout.commissionPercent}% admin fee (Rs {payout.adminCommissionAmount}) ={" "}
+                          {t("finalSplit", {
+                            gross: payout.grossAmount,
+                            pct: payout.commissionPercent,
+                            fee: payout.adminCommissionAmount,
+                          })}{" "}
                           <span className="font-semibold text-foreground">
-                            Net Rs {payout.amount}
+                            {t("netLabel", { net: payout.amount })}
                           </span>
                         </p>
                       )}
@@ -373,7 +382,7 @@ export function TechnicianDashboardView({
                       )}
                       {payout.disputeReason && payout.status === "TECH_DISPUTED" && (
                         <p className="text-xs font-medium text-red-700">
-                          Dispute note: {payout.disputeReason}
+                          {t("disputeNote")} {payout.disputeReason}
                         </p>
                       )}
                     </div>
@@ -388,10 +397,10 @@ export function TechnicianDashboardView({
                       }`}
                     >
                       {payout.status === "TECH_CONFIRMED"
-                        ? "Confirmed"
+                        ? t("statusConfirmed")
                         : payout.status === "TECH_DISPUTED"
-                          ? "Disputed"
-                          : "Verify Receipt"}
+                          ? t("statusDisputed")
+                          : t("statusVerifyReceipt")}
                     </span>
                   </div>
 
@@ -401,14 +410,14 @@ export function TechnicianDashboardView({
                         type="button"
                         onClick={() =>
                           setPreviewProof({
-                            title: `Farmer Payment Screenshot · Rs ${payout.grossAmount}`,
-                            subtitle: `${payout.farmerName} · ${payout.paymentType} · Verified by Admin`,
+                            title: t("farmerShotTitle", { amount: payout.grossAmount }),
+                            subtitle: `${payout.farmerName} · ${payout.paymentType} · ${t("verifiedByAdmin")}`,
                             url: getPaymentScreenshotUrl(payout.paymentId),
                           })
                         }
                         className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-foreground hover:bg-surface-tint"
                       >
-                        View Farmer Screenshot
+                        {t("viewFarmerShot")}
                       </button>
                     )}
                     {payout.hasScreenshot && (
@@ -416,14 +425,14 @@ export function TechnicianDashboardView({
                         type="button"
                         onClick={() =>
                           setPreviewProof({
-                            title: `Admin Transfer Proof · Rs ${payout.amount}`,
+                            title: t("transferShotTitle", { amount: payout.amount }),
                             subtitle: `${payout.payoutMethod} · ${payout.paymentType}`,
                             url: getPayoutScreenshotUrl(payout.id),
                           })
                         }
                         className="btn-agri btn-agri-outline border border-primary/30 bg-surface-tint px-4 py-1.5 text-xs font-semibold text-primary"
                       >
-                        View Transfer Screenshot
+                        {t("viewTransferShot")}
                       </button>
                     )}
 
@@ -436,10 +445,10 @@ export function TechnicianDashboardView({
                           className="btn-agri btn-agri-primary px-5 py-1.5 text-xs font-semibold text-white disabled:opacity-60"
                         >
                           {busyId === payout.id
-                            ? "Confirming..."
+                            ? t("confirming")
                             : payout.paymentType === "ADVANCE"
-                              ? "Confirm Received & Unlock Chat"
-                              : "Confirm Received"}
+                              ? t("confirmUnlockChat")
+                              : t("confirmReceived")}
                         </button>
                         <button
                           type="button"
@@ -450,7 +459,7 @@ export function TechnicianDashboardView({
                           }}
                           className="btn-agri border border-red-200 bg-surface-solid px-4 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
                         >
-                          Not Received
+                          {t("notReceived")}
                         </button>
                       </>
                     )}
@@ -464,18 +473,20 @@ export function TechnicianDashboardView({
         <div className="overflow-hidden rounded-3xl border border-border bg-surface-solid/90 shadow-xs">
           {tableRows.length === 0 ? (
             <div className="px-6 py-12 text-center text-sm text-muted">
-              No {activeTab} in Supabase yet.
+              {t("emptyTable", {
+                tab: activeTab === "requests" ? t("tabRequests") : t("tabHistory"),
+              })}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[600px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-surface-tint/60 text-xs font-semibold uppercase tracking-wide text-muted">
-                    <th className="px-5 py-3.5">Farmer</th>
-                    <th className="px-5 py-3.5">Schedule</th>
-                    <th className="px-5 py-3.5">Fee</th>
-                    <th className="px-5 py-3.5">Status</th>
-                    <th className="px-5 py-3.5 text-right">Action</th>
+                    <th className="px-5 py-3.5">{t("colFarmer")}</th>
+                    <th className="px-5 py-3.5">{t("colSchedule")}</th>
+                    <th className="px-5 py-3.5">{t("colFee")}</th>
+                    <th className="px-5 py-3.5">{t("colStatus")}</th>
+                    <th className="px-5 py-3.5 text-right">{t("colAction")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/70">
@@ -496,8 +507,7 @@ export function TechnicianDashboardView({
                                 {" "}
                                 ·{" "}
                                 <span className="font-semibold text-primary">
-                                  {row.images.length}{" "}
-                                  {row.images.length === 1 ? "photo" : "photos"}
+                                  {t("photosCount", { count: row.images.length })}
                                 </span>
                               </>
                             )}
@@ -526,10 +536,10 @@ export function TechnicianDashboardView({
                                   <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
                                 </span>
                               )}
-                              <span>Open Chat</span>
+                              <span>{t("openChat")}</span>
                               {unreadCount > 0 && (
                                 <span
-                                  aria-label={`${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"}`}
+                                  aria-label={t("unreadMessages", { count: unreadCount })}
                                   className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
                                 >
                                   {unreadCount}
@@ -541,7 +551,7 @@ export function TechnicianDashboardView({
                               href={`/dashboard/technician/requests/${encodeURIComponent(row.id)}`}
                               className="btn-agri btn-agri-outline inline-flex border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
                             >
-                              View
+                              {tc("view")}
                             </Link>
                           )}
                         </td>
@@ -579,7 +589,7 @@ export function TechnicianDashboardView({
                 onClick={() => setPreviewProof(null)}
                 className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
               >
-                Close
+                {t("close")}
               </button>
             </div>
             <div className="flex flex-1 items-center justify-center overflow-auto bg-background/70 p-4">
@@ -607,16 +617,19 @@ export function TechnicianDashboardView({
             className="animate-pop-in w-full max-w-md space-y-4 rounded-3xl border border-border bg-surface-solid p-6 shadow-2xl"
           >
             <h2 className="text-base font-bold text-foreground">
-              Report Payout Not Received
+              {t("disputeModalTitle")}
             </h2>
             <p className="text-xs text-muted">
-              Tell the admin what went wrong for Rs {disputeTarget.amount} ({disputeTarget.paymentType}). They will re-verify and send updated proof.
+              {t("disputeModalDesc", {
+                amount: disputeTarget.amount,
+                type: disputeTarget.paymentType,
+              })}
             </p>
             <textarea
               rows={3}
               value={disputeReason}
               onChange={(e) => setDisputeReason(e.target.value)}
-              placeholder="e.g. No deposit received in my eSewa wallet yet."
+              placeholder={t("disputePlaceholder")}
               className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             <div className="flex justify-end gap-2">
@@ -625,7 +638,7 @@ export function TechnicianDashboardView({
                 onClick={() => setDisputeTarget(null)}
                 className="btn-agri btn-agri-outline border border-border px-4 py-2 text-xs font-semibold text-muted"
               >
-                Cancel
+                {t("cancel")}
               </button>
               <button
                 type="button"
@@ -633,7 +646,7 @@ export function TechnicianDashboardView({
                 onClick={handleSubmitDispute}
                 className="btn-agri bg-red-600 px-5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
               >
-                Submit Dispute
+                {t("submitDispute")}
               </button>
             </div>
           </div>

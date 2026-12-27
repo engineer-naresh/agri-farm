@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getTranslations } from "next-intl/server";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { LoginForm } from "@/components/LoginForm";
 
 export const metadata: Metadata = {
@@ -8,12 +10,14 @@ export const metadata: Metadata = {
     "Sign in to AgriFarm with your Gmail account to access your Farmer, Technician, or Admin dashboard.",
 };
 
-export default function LoginPage() {
+export default async function LoginPage() {
+  const tc = await getTranslations("common");
+
   return (
     <div className="agri-contour-bg flex min-h-screen flex-col items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
       <div className="w-full max-w-md">
         {/* Brand header */}
-        <div className="mb-5 flex items-center justify-between">
+        <div className="mb-5 flex items-center justify-between gap-3">
           <Link
             href="/"
             className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
@@ -39,15 +43,18 @@ export default function LoginPage() {
             </span>
           </Link>
 
-          <Link
-            href="/"
-            className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-4 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
-          >
-            ← Home
-          </Link>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher compact />
+            <Link
+              href="/"
+              className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-3.5 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
+            >
+              ← {tc("home")}
+            </Link>
+          </div>
         </div>
 
-        {/* Centered Single-Column Login Card matching wireframe */}
+        {/* Centered Single-Column Login Card */}
         <div className="agri-card rounded-[2rem] px-6 py-8 sm:px-8 sm:py-10">
           <LoginForm />
         </div>

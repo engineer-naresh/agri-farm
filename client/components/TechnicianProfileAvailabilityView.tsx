@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { FormEvent, useEffect, useState } from "react";
 import {
   ApiError,
@@ -19,6 +20,7 @@ import {
 import { WEEKDAYS, Weekday, createSlotId } from "@/lib/technician";
 
 export function TechnicianProfileAvailabilityView() {
+  const t = useTranslations("techProfile");
   const [fullName, setFullName] = useState("");
   const [specialization, setSpecialization] = useState("");
   const [experienceYears, setExperienceYears] = useState("0");
@@ -73,7 +75,7 @@ export function TechnicianProfileAvailabilityView() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "Failed to load technician profile."
+            : t("errLoad")
         );
       })
       .finally(() => {
@@ -82,7 +84,7 @@ export function TechnicianProfileAvailabilityView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   const districts = province ? (NEPAL_PROVINCES_DISTRICTS[province] ?? []) : [];
 
@@ -90,7 +92,7 @@ export function TechnicianProfileAvailabilityView() {
     setError(null);
     setSavedMessage(null);
     if (!newStart || !newEnd || newStart >= newEnd) {
-      setError("End time must be after start time.");
+      setError(t("errEndAfterStart"));
       return;
     }
     setSlots((prev) => [
@@ -115,32 +117,30 @@ export function TechnicianProfileAvailabilityView() {
     setSavedMessage(null);
 
     if (!fullName.trim()) {
-      setError("Please enter your full name.");
+      setError(t("errNameRequired"));
       return;
     }
     if (!specialization.trim()) {
-      setError("Please enter your specialization.");
+      setError(t("errSpecRequired"));
       return;
     }
     const fee = Number(consultationFee);
     if (!consultationFee.trim() || Number.isNaN(fee) || fee <= 0) {
-      setError("Consultation fee must be a positive amount in Rs.");
+      setError(t("errFeePositive"));
       return;
     }
     const exp = Number(experienceYears || "0");
     if (!Number.isInteger(exp) || exp < 0) {
-      setError("Experience years must be a whole number 0 or greater.");
+      setError(t("errExpWhole"));
       return;
     }
 
     if (!payoutMethod || !payoutAccountName.trim() || !payoutAccountNumber.trim()) {
-      setError(
-        "Payout method, account holder name, and account number/ID are required."
-      );
+      setError(t("errPayoutRequired"));
       return;
     }
     if (payoutMethod === "BANK_TRANSFER" && !payoutBankName.trim()) {
-      setError("Bank name is required for bank transfer payouts.");
+      setError(t("errBankRequired"));
       return;
     }
 
@@ -176,14 +176,12 @@ export function TechnicianProfileAvailabilityView() {
           endTime: s.endTime,
         }))
       );
-      setSavedMessage(
-        "Profile and weekly availability saved to database. Future bookings will snapshot your updated fee."
-      );
+      setSavedMessage(t("savedMessage"));
     } catch (err: unknown) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Failed to save profile and availability."
+          : t("errSave")
       );
     } finally {
       setSaving(false);
@@ -204,10 +202,10 @@ export function TechnicianProfileAvailabilityView() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-            Profile &amp; Availability
+            {t("title")}
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Manage your fee, specialization, location, and weekly consultation hours.
+            {t("subtitle")}
           </p>
         </div>
 
@@ -230,14 +228,14 @@ export function TechnicianProfileAvailabilityView() {
               availabilityStatus === "AVAILABLE" ? "bg-accent" : "bg-muted"
             }`}
           />
-          {availabilityStatus === "AVAILABLE" ? "Available" : "Unavailable"}
+          {availabilityStatus === "AVAILABLE" ? t("available") : t("unavailable")}
         </button>
       </div>
 
       <form onSubmit={handleSave} className="space-y-6" noValidate>
         <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
           <h2 className="mb-4 text-base font-bold text-foreground">
-            Professional Details
+            {t("professionalDetails")}
           </h2>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -246,14 +244,14 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="tp-name"
                 className="mb-1.5 block text-xs font-semibold text-muted"
               >
-                Full Name
+                {t("fullName")}
               </label>
               <input
                 id="tp-name"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="Dr. Ramesh Adhikari"
+                placeholder={t("fullNamePlaceholder")}
                 className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
               />
             </div>
@@ -263,14 +261,14 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="tp-spec"
                 className="mb-1.5 block text-xs font-semibold text-muted"
               >
-                Specialization
+                {t("specialization")}
               </label>
               <input
                 id="tp-spec"
                 type="text"
                 value={specialization}
                 onChange={(e) => setSpecialization(e.target.value)}
-                placeholder="Rice & Grain Crops"
+                placeholder={t("specializationPlaceholder")}
                 className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
               />
             </div>
@@ -280,7 +278,7 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="tp-exp"
                 className="mb-1.5 block text-xs font-semibold text-muted"
               >
-                Experience (years)
+                {t("experience")}
               </label>
               <input
                 id="tp-exp"
@@ -299,7 +297,7 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="tp-fee"
                 className="mb-1.5 block text-xs font-semibold text-muted"
               >
-                Consultation Fee (Rs)
+                {t("consultationFee")}
               </label>
               <input
                 id="tp-fee"
@@ -317,7 +315,7 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="tp-province"
                 className="mb-1.5 block text-xs font-semibold text-muted"
               >
-                Province
+                {t("province")}
               </label>
               <select
                 id="tp-province"
@@ -328,7 +326,7 @@ export function TechnicianProfileAvailabilityView() {
                 }}
                 className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
               >
-                <option value="">Select Province</option>
+                <option value="">{t("selectProvince")}</option>
                 {NEPAL_PROVINCES.map((prov) => (
                   <option key={prov} value={prov}>
                     {prov}
@@ -342,7 +340,7 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="tp-district"
                 className="mb-1.5 block text-xs font-semibold text-muted"
               >
-                District
+                {t("district")}
               </label>
               <select
                 id="tp-district"
@@ -351,7 +349,7 @@ export function TechnicianProfileAvailabilityView() {
                 onChange={(e) => setDistrict(e.target.value)}
                 className="w-full rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground outline-none disabled:opacity-60 focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
               >
-                <option value="">Select District</option>
+                <option value="">{t("selectDistrict")}</option>
                 {districts.map((dist) => (
                   <option key={dist} value={dist}>
                     {dist}
@@ -397,7 +395,7 @@ export function TechnicianProfileAvailabilityView() {
 
         <section className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6">
           <h2 className="mb-4 text-base font-bold text-foreground">
-            Weekly Availability
+            {t("weeklyAvailability")}
           </h2>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_130px_130px_auto] sm:items-end">
@@ -406,7 +404,7 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="slot-day"
                 className="mb-1 block text-xs font-semibold text-muted"
               >
-                Day
+                {t("day")}
               </label>
               <select
                 id="slot-day"
@@ -427,7 +425,7 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="slot-start"
                 className="mb-1 block text-xs font-semibold text-muted"
               >
-                Start
+                {t("start")}
               </label>
               <input
                 id="slot-start"
@@ -443,7 +441,7 @@ export function TechnicianProfileAvailabilityView() {
                 htmlFor="slot-end"
                 className="mb-1 block text-xs font-semibold text-muted"
               >
-                End
+                {t("end")}
               </label>
               <input
                 id="slot-end"
@@ -459,13 +457,13 @@ export function TechnicianProfileAvailabilityView() {
               onClick={handleAddSlot}
               className="btn-agri btn-agri-outline border border-primary/35 bg-surface-tint px-5 py-2.5 text-xs font-semibold text-primary hover:bg-surface-tint/80"
             >
-              + Add Slot
+              {t("addSlot")}
             </button>
           </div>
 
           {slots.length === 0 ? (
             <p className="mt-4 rounded-2xl border border-dashed border-border bg-background/70 px-4 py-4 text-center text-xs text-muted">
-              No weekly slots added yet.
+              {t("noSlots")}
             </p>
           ) : (
             <ul className="mt-5 space-y-2.5">
@@ -485,7 +483,7 @@ export function TechnicianProfileAvailabilityView() {
                     onClick={() => handleRemoveSlot(slot.id)}
                     className="btn-agri px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50"
                   >
-                    Remove
+                    {t("remove")}
                   </button>
                 </li>
               ))}
@@ -516,7 +514,7 @@ export function TechnicianProfileAvailabilityView() {
           disabled={saving}
           className="btn-agri btn-agri-primary px-8 py-3.5 text-sm font-semibold text-white disabled:opacity-70"
         >
-          {saving ? "Saving..." : "Save Profile & Availability"}
+          {saving ? t("saving") : t("saveButton")}
         </button>
       </form>
     </div>

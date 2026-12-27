@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { FormEvent, useEffect, useState } from "react";
 import {
   getDashboardPathForRole,
@@ -17,6 +18,8 @@ import {
 const GMAIL_REGEX = /^[^\s@]+@gmail\.com$/i;
 
 export function LoginForm() {
+  const t = useTranslations("login");
+  const tc = useTranslations("common");
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -40,15 +43,15 @@ export function LoginForm() {
 
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail) {
-      setError("Gmail address is required.");
+      setError(t("errEmailRequired"));
       return;
     }
     if (!GMAIL_REGEX.test(normalizedEmail)) {
-      setError("Only @gmail.com email addresses are allowed.");
+      setError(t("errGmailOnly"));
       return;
     }
     if (!password) {
-      setError("Please enter your password.");
+      setError(t("errPasswordRequired"));
       return;
     }
 
@@ -63,9 +66,7 @@ export function LoginForm() {
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
-        setError(
-          "Could not reach the backend server. Make sure the backend is running on port 4000."
-        );
+        setError(t("errServerUnreachable"));
       }
     }
   }
@@ -105,16 +106,14 @@ export function LoginForm() {
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
-        setError("Could not sign in with Google. Please try again.");
+        setError(t("errGoogleFailed"));
       }
     }
   }
 
   function handleForgotPassword() {
     setError(null);
-    setInfoMessage(
-      "Password reset via Gmail will be enabled once the backend email service is connected."
-    );
+    setInfoMessage(t("forgotInfo"));
   }
 
   return (
@@ -122,13 +121,13 @@ export function LoginForm() {
       <div className="mb-7">
         <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          Welcome Back
+          {t("pageBadge")}
         </span>
         <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          Login
+          {t("title")}
         </h1>
         <p className="mt-1.5 text-sm text-muted">
-          Sign in with your Gmail account to open your role dashboard.
+          {t("subtitle")}
         </p>
       </div>
 
@@ -139,7 +138,7 @@ export function LoginForm() {
             htmlFor="login-email"
             className="mb-1.5 block text-xs font-semibold text-muted"
           >
-            Email
+            {t("emailLabel")}
           </label>
           <input
             id="login-email"
@@ -162,7 +161,7 @@ export function LoginForm() {
               htmlFor="login-password"
               className="block text-xs font-semibold text-muted"
             >
-              Password
+              {t("passwordLabel")}
             </label>
             <button
               type="button"
@@ -170,7 +169,7 @@ export function LoginForm() {
               aria-pressed={showPassword}
               className="btn-agri px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-surface-tint"
             >
-              {showPassword ? "Hide" : "Show"}
+              {showPassword ? tc("hide") : tc("show")}
             </button>
           </div>
           <input
@@ -182,7 +181,7 @@ export function LoginForm() {
               setPassword(e.target.value);
               setError(null);
             }}
-            placeholder="Enter your password"
+            placeholder={t("passwordPlaceholder")}
             className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
           <div className="mt-2 flex justify-end">
@@ -191,7 +190,7 @@ export function LoginForm() {
               onClick={handleForgotPassword}
               className="btn-agri px-2 py-0.5 text-xs font-semibold text-primary underline underline-offset-4 hover:bg-surface-tint"
             >
-              Forgot Password?
+              {t("forgotPassword")}
             </button>
           </div>
         </div>
@@ -220,7 +219,7 @@ export function LoginForm() {
           disabled={isSubmitting}
           className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          <span>{isSubmitting ? "Signing in..." : "Login"}</span>
+          <span>{isSubmitting ? t("submitting") : t("submitButton")}</span>
           <svg
             aria-hidden="true"
             className="h-4 w-4"
@@ -263,18 +262,18 @@ export function LoginForm() {
           />
         </svg>
         <span>
-          {isGoogleSubmitting ? "Connecting to Google..." : "Continue with Google"}
+          {isGoogleSubmitting ? tc("connectingToGoogle") : tc("continueWithGoogle")}
         </span>
       </button>
 
       {/* New user? Sign Up */}
       <p className="mt-6 text-center text-sm text-muted">
-        New user?{" "}
+        {t("newUser")}{" "}
         <Link
           href="/signup"
           className="font-semibold text-primary underline-offset-4 hover:underline"
         >
-          Sign Up
+          {t("signUpLink")}
         </Link>
       </p>
     </div>

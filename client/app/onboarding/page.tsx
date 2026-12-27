@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { OnboardingRoleSelector } from "@/components/OnboardingRoleSelector";
 
 export const metadata: Metadata = {
@@ -13,8 +14,8 @@ export default function OnboardingPage() {
     <div className="agri-contour-bg flex min-h-screen flex-col items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
       <div className="w-full max-w-4xl">
         <div className="agri-card rounded-[2rem] px-5 py-7 sm:px-10 sm:py-10">
-          {/* Top-left Brand Header matching wireframe */}
-          <div className="mb-8 flex items-center justify-between">
+          {/* Top Brand Header */}
+          <div className="mb-8 flex items-center justify-between gap-3">
             <Link
               href="/"
               className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
@@ -39,6 +40,7 @@ export default function OnboardingPage() {
                 Agri<span className="text-primary">Farm</span>
               </span>
             </Link>
+            <LanguageSwitcher />
           </div>
 
           <OnboardingRoleSelector />

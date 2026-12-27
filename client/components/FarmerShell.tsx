@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { ReactNode, useEffect, useState } from "react";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import {
   ADMIN_DATA_UPDATED_EVENT,
   CHATS_SYNC_EVENT,
@@ -107,6 +109,8 @@ export function FarmerShell({
   activeKey?: FarmerNavKey;
   children: ReactNode;
 }) {
+  const t = useTranslations("farmerShell");
+  const tc = useTranslations("common");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [actionablePaymentsCount, setActionablePaymentsCount] = useState(0);
@@ -180,7 +184,7 @@ export function FarmerShell({
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between gap-6">
-      <nav aria-label="Farmer navigation" className="flex flex-col gap-1.5">
+      <nav aria-label={t("navLabel")} className="flex flex-col gap-1.5">
         {NAV_ITEMS.map((item) => {
           const active = isItemActive(item.key);
           const badgeCount =
@@ -193,10 +197,10 @@ export function FarmerShell({
                   : 0;
           const badgeLabel =
             item.key === "notifications"
-              ? `${badgeCount} unread notifications`
+              ? t("unreadNotifications", { count: badgeCount })
               : item.key === "chats"
-                ? `${badgeCount} unread chat ${badgeCount === 1 ? "message" : "messages"}`
-                : `${badgeCount} pending payment ${badgeCount === 1 ? "action" : "actions"}`;
+                ? t("unreadChats", { count: badgeCount })
+                : t("pendingPayments", { count: badgeCount });
           const showBadge = badgeCount > 0;
           return (
             <Link
@@ -222,7 +226,7 @@ export function FarmerShell({
                     </span>
                   )}
                 </span>
-                <span>{item.label}</span>
+                <span>{t(item.key)}</span>
               </span>
               {showBadge && (
                 <span
@@ -252,7 +256,7 @@ export function FarmerShell({
             <polyline points="16 17 21 12 16 7" />
             <line x1="21" y1="12" x2="9" y2="12" />
           </svg>
-          <span>Logout</span>
+          <span>{tc("logout")}</span>
         </button>
       </div>
     </div>
@@ -290,36 +294,40 @@ export function FarmerShell({
               </span>
             </Link>
 
-            <span className="hidden rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary lg:inline-flex">
-              Farmer Portal
-            </span>
+            <div className="flex items-center gap-2.5">
+              <LanguageSwitcher compact className="lg:hidden" />
+              <LanguageSwitcher className="hidden lg:inline-flex" />
+              <span className="hidden rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary lg:inline-flex">
+                {t("portalBadge")}
+              </span>
 
-            <button
-              type="button"
-              onClick={() => setMobileOpen((prev) => !prev)}
-              aria-expanded={mobileOpen}
-              aria-label="Toggle farmer sidebar"
-              className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
-            >
-              {totalAlerts > 0 && !mobileOpen && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"
-                />
-              )}
-              {mobileOpen ? (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
-                </svg>
-              ) : (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <path d="M4 7h16" />
-                  <path d="M4 12h16" />
-                  <path d="M4 17h16" />
-                </svg>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setMobileOpen((prev) => !prev)}
+                aria-expanded={mobileOpen}
+                aria-label={t("toggleSidebar")}
+                className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
+              >
+                {totalAlerts > 0 && !mobileOpen && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"
+                  />
+                )}
+                {mobileOpen ? (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M18 6 6 18" />
+                    <path d="m6 6 12 12" />
+                  </svg>
+                ) : (
+                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M4 7h16" />
+                    <path d="M4 12h16" />
+                    <path d="M4 17h16" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
 
           {/* Mobile Drawer */}

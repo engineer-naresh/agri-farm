@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useTranslations } from "next-intl";
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
   ApiError,
@@ -31,47 +32,34 @@ const ALLOWED_DOC_TYPES = new Set([
 ]);
 const MAX_DOC_BYTES = 10 * 1024 * 1024; // 10 MB
 
-const STATUS_META: Record<
+const STATUS_STYLE: Record<
   TechnicianVerificationStatus,
-  { label: string; subtitle: string; cardClass: string; badgeClass: string }
+  { cardClass: string; badgeClass: string }
 > = {
   NOT_SUBMITTED: {
-    label: "NOT SUBMITTED",
-    subtitle: "Send details and documents",
     cardClass: "border-border bg-surface-solid/90",
     badgeClass: "border-border bg-background text-muted",
   },
   PENDING: {
-    label: "PENDING REVIEW",
-    subtitle:
-      "Your KYC details and documents have been submitted for admin verification. Dashboard and Requests unlock once approved.",
     cardClass: "border-amber-300 bg-amber-50/80",
     badgeClass: "border-amber-300 bg-amber-100 text-amber-900",
   },
   APPROVED: {
-    label: "APPROVED",
-    subtitle:
-      "Your technician account is verified! Dashboard and Requests are now unlocked.",
     cardClass: "border-emerald-300 bg-emerald-50/80",
     badgeClass: "border-emerald-300 bg-emerald-100 text-emerald-900",
   },
   REJECTED: {
-    label: "REJECTED",
-    subtitle:
-      "Please review your details, upload updated KYC documents, and resubmit.",
     cardClass: "border-red-200 bg-red-50/80",
     badgeClass: "border-red-200 bg-red-100 text-red-800",
   },
   SUSPENDED: {
-    label: "SUSPENDED",
-    subtitle:
-      "Your technician account is temporarily suspended by admin and cannot accept new bookings.",
     cardClass: "border-red-200 bg-red-50/80",
     badgeClass: "border-red-200 bg-red-100 text-red-800",
   },
 };
 
 export function TechnicianVerificationView() {
+  const t = useTranslations("techVerification");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [fullName, setFullName] = useState("");
@@ -143,7 +131,7 @@ export function TechnicianVerificationView() {
         setError(
           err instanceof ApiError
             ? err.message
-            : "Failed to load verification status."
+            : t("errLoad")
         );
       })
       .finally(() => {
@@ -152,13 +140,13 @@ export function TechnicianVerificationView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   const availableDistricts = province
     ? (NEPAL_PROVINCES_DISTRICTS[province] ?? [])
     : [];
 
-  const statusMeta = STATUS_META[status];
+  const statusStyle = STATUS_STYLE[status];
 
   useEffect(() => {
     if (!previewDoc) return;
@@ -203,7 +191,7 @@ export function TechnicianVerificationView() {
       });
     } catch (err: unknown) {
       setError(
-        err instanceof ApiError ? err.message : "Failed to preview document."
+        err instanceof ApiError ? err.message : t("errPreview")
       );
     } finally {
       setPreviewLoadingId(null);
@@ -219,11 +207,11 @@ export function TechnicianVerificationView() {
 
     for (const file of Array.from(fileList)) {
       if (!ALLOWED_DOC_TYPES.has(file.type)) {
-        setError(`${file.name}: only PNG, JPEG, or PDF documents are allowed.`);
+        setError(t("errDocType", { name: file.name }));
         continue;
       }
       if (file.size > MAX_DOC_BYTES) {
-        setError(`${file.name}: exceeds 10 MB size limit.`);
+        setError(t("errDocSize", { name: file.name }));
         continue;
       }
       const reader = new FileReader();
@@ -244,7 +232,7 @@ export function TechnicianVerificationView() {
         ]);
       };
       reader.onerror = () => {
-        setError(`Could not read ${file.name}. Please try selecting it again.`);
+        setError(t("errReadFile", { name: file.name }));
       };
       reader.readAsDataURL(file);
     }
@@ -263,53 +251,47 @@ export function TechnicianVerificationView() {
     setSuccessNote(null);
 
     if (!fullName.trim()) {
-      setError("Please enter your full name.");
+      setError(t("errName"));
       return;
     }
     if (!specialization.trim()) {
-      setError("Please enter your specialization.");
+      setError(t("errSpec"));
       return;
     }
     const exp = Number(experienceYears);
     if (!experienceYears.trim() || !Number.isInteger(exp) || exp < 0) {
-      setError("Experience years must be a whole number 0 or greater.");
+      setError(t("errExp"));
       return;
     }
     const fee = Number(consultationFee);
     if (!consultationFee.trim() || Number.isNaN(fee) || fee <= 0) {
-      setError("Enter a valid consultation fee in Rs.");
+      setError(t("errFee"));
       return;
     }
     if (!province) {
-      setError("Please select your province.");
+      setError(t("errProvince"));
       return;
     }
     if (!district) {
-      setError("Please select your district.");
+      setError(t("errDistrict"));
       return;
     }
     if (!payoutMethod || !payoutAccountName.trim() || !payoutAccountNumber.trim()) {
-      setError(
-        "Please provide your receiving payout account details (method, account holder name, and account number/ID)."
-      );
+      setError(t("errPayout"));
       return;
     }
     if (payoutMethod === "BANK_TRANSFER" && !payoutBankName.trim()) {
-      setError("Please enter your bank name for bank transfer payouts.");
+      setError(t("errBank"));
       return;
     }
     if (documents.length === 0) {
-      setError(
-        "Please attach at least one private KYC verification document (license, certificate, or ID)."
-      );
+      setError(t("errNoDocs"));
       return;
     }
 
     const missingFileDoc = documents.find((d) => !d.dataUrl && !d.hasFile);
     if (missingFileDoc) {
-      setError(
-        `${missingFileDoc.name} has no stored file preview. Please remove it and re-upload the file so admins can view it.`
-      );
+      setError(t("errMissingFileDoc", { name: missingFileDoc.name }));
       return;
     }
 
@@ -336,9 +318,7 @@ export function TechnicianVerificationView() {
       });
       setStatus(res.verificationStatus);
       setReviewNote(null);
-      setSuccessNote(
-        "Verification submitted! Once an admin approves your KYC documents, Dashboard and Requests will unlock."
-      );
+      setSuccessNote(t("successNote"));
       const refreshed = await fetchTechnicianProfile().catch(() => null);
       if (refreshed) {
         setHasExistingPayoutQr(refreshed.profile.hasPayoutQr);
@@ -358,7 +338,7 @@ export function TechnicianVerificationView() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Failed to submit verification."
+          : t("errSubmit")
       );
     } finally {
       setSubmitting(false);
@@ -376,30 +356,30 @@ export function TechnicianVerificationView() {
         <div className="space-y-6">
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-              Get Verified
+              {t("title")}
             </h1>
             <p className="mt-1 text-sm text-muted">
-              Submit your professional details and private KYC documents to start receiving farmer bookings.
+              {t("subtitle")}
             </p>
           </div>
 
           <div
-            className={`rounded-3xl border p-4 shadow-xs sm:px-5 sm:py-4 ${statusMeta.cardClass}`}
+            className={`rounded-3xl border p-4 shadow-xs sm:px-5 sm:py-4 ${statusStyle.cardClass}`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-bold text-foreground">
-                  Status:{" "}
+                  {t("statusLabel")}{" "}
                   <span
-                    className={`ml-1 inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-bold ${statusMeta.badgeClass}`}
+                    className={`ml-1 inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-bold ${statusStyle.badgeClass}`}
                   >
-                    {statusMeta.label}
+                    {t(`status.${status}.label`)}
                   </span>
                 </p>
-                <p className="mt-1 text-xs text-muted">{statusMeta.subtitle}</p>
+                <p className="mt-1 text-xs text-muted">{t(`status.${status}.subtitle`)}</p>
                 {reviewNote && (
                   <p className="mt-1 text-xs font-medium text-foreground">
-                    Admin note: {reviewNote}
+                    {t("adminNote")} {reviewNote}
                   </p>
                 )}
               </div>
@@ -409,7 +389,7 @@ export function TechnicianVerificationView() {
                   href="/dashboard/technician"
                   className="btn-agri btn-agri-primary px-5 py-2 text-xs font-semibold text-white"
                 >
-                  Open Dashboard
+                  {t("openDashboard")}
                 </Link>
               )}
             </div>
@@ -422,7 +402,7 @@ export function TechnicianVerificationView() {
                   htmlFor="tech-full-name"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Full Name
+                  {t("fullName")}
                 </label>
                 <input
                   id="tech-full-name"
@@ -432,7 +412,7 @@ export function TechnicianVerificationView() {
                     setFullName(e.target.value);
                     setError(null);
                   }}
-                  placeholder="Dr. Ramesh Adhikari"
+                  placeholder={t("fullNamePlaceholder")}
                   className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
@@ -442,7 +422,7 @@ export function TechnicianVerificationView() {
                   htmlFor="tech-specialization"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Specialization
+                  {t("specialization")}
                 </label>
                 <input
                   id="tech-specialization"
@@ -452,7 +432,7 @@ export function TechnicianVerificationView() {
                     setSpecialization(e.target.value);
                     setError(null);
                   }}
-                  placeholder="e.g. Rice & Grain Crops"
+                  placeholder={t("specializationPlaceholder")}
                   className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
@@ -462,7 +442,7 @@ export function TechnicianVerificationView() {
                   htmlFor="tech-experience"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Experience (years)
+                  {t("experience")}
                 </label>
                 <input
                   id="tech-experience"
@@ -474,7 +454,7 @@ export function TechnicianVerificationView() {
                     setExperienceYears(e.target.value);
                     setError(null);
                   }}
-                  placeholder="e.g. 5"
+                  placeholder="5"
                   className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
@@ -486,7 +466,7 @@ export function TechnicianVerificationView() {
                   htmlFor="tech-fee"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Consultation Fee (Rs)
+                  {t("consultationFee")}
                 </label>
                 <input
                   id="tech-fee"
@@ -498,7 +478,7 @@ export function TechnicianVerificationView() {
                     setConsultationFee(e.target.value);
                     setError(null);
                   }}
-                  placeholder="e.g. 500"
+                  placeholder="500"
                   className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
@@ -508,7 +488,7 @@ export function TechnicianVerificationView() {
                   htmlFor="tech-province"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  Province
+                  {t("province")}
                 </label>
                 <div className="relative">
                   <select
@@ -521,7 +501,7 @@ export function TechnicianVerificationView() {
                     }}
                     className="w-full appearance-none rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 pr-10 text-sm text-foreground outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
                   >
-                    <option value="">Select Province</option>
+                    <option value="">{t("selectProvince")}</option>
                     {NEPAL_PROVINCES.map((prov) => (
                       <option key={prov} value={prov}>
                         {prov}
@@ -548,7 +528,7 @@ export function TechnicianVerificationView() {
                   htmlFor="tech-district"
                   className="mb-1.5 block text-xs font-semibold text-muted"
                 >
-                  District
+                  {t("district")}
                 </label>
                 <div className="relative">
                   <select
@@ -562,7 +542,7 @@ export function TechnicianVerificationView() {
                     className="w-full appearance-none rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 pr-10 text-sm text-foreground outline-none transition-all disabled:cursor-not-allowed disabled:opacity-60 focus:border-primary focus:ring-2 focus:ring-primary/20"
                   >
                     <option value="">
-                      {province ? "Select District" : "Select Province first"}
+                      {province ? t("selectDistrict") : t("selectProvinceFirst")}
                     </option>
                     {availableDistricts.map((dist) => (
                       <option key={dist} value={dist}>
@@ -617,10 +597,10 @@ export function TechnicianVerificationView() {
 
             <div className="rounded-3xl border-2 border-dashed border-primary/25 bg-surface-tint/40 px-5 py-8 text-center">
               <p className="text-sm font-semibold text-foreground">
-                Verification documents (private, admin only)
+                {t("docsHeading")}
               </p>
               <p className="mt-1 text-xs text-muted">
-                Upload citizenship/ID, license, or agricultural degree certificate (PNG, JPEG, or PDF · max 10 MB each).
+                {t("docsHint")}
               </p>
 
               <input
@@ -651,7 +631,7 @@ export function TechnicianVerificationView() {
                   <polyline points="17 8 12 3 7 8" />
                   <line x1="12" x2="12" y1="3" y2="15" />
                 </svg>
-                <span>Choose Files</span>
+                <span>{t("chooseFiles")}</span>
               </button>
             </div>
 
@@ -669,10 +649,10 @@ export function TechnicianVerificationView() {
                       <p className="text-[11px] text-muted">
                         {formatFileSize(doc.sizeBytes)} ·{" "}
                         {doc.dataUrl
-                          ? "Ready to upload"
+                          ? t("readyToUpload")
                           : doc.hasFile
-                            ? "Stored securely (admin verifiable)"
-                            : "Missing file bytes — please re-upload"}
+                            ? t("storedSecurely")
+                            : t("missingBytes")}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -683,7 +663,7 @@ export function TechnicianVerificationView() {
                           disabled={previewLoadingId === doc.id}
                           className="btn-agri btn-agri-outline border border-primary/25 bg-surface-tint/60 px-3 py-1 text-xs font-semibold text-primary hover:bg-surface-tint disabled:opacity-60"
                         >
-                          {previewLoadingId === doc.id ? "Loading..." : "Preview"}
+                          {previewLoadingId === doc.id ? t("loading") : t("preview")}
                         </button>
                       )}
                       <button
@@ -691,7 +671,7 @@ export function TechnicianVerificationView() {
                         onClick={() => handleRemoveDocument(doc.id)}
                         className="btn-agri px-3 py-1 text-xs font-semibold text-red-700 underline underline-offset-2 hover:bg-red-50"
                       >
-                        Remove
+                        {t("remove")}
                       </button>
                     </div>
                   </li>
@@ -724,10 +704,10 @@ export function TechnicianVerificationView() {
             >
               <span>
                 {submitting
-                  ? "Submitting..."
+                  ? t("submitting")
                   : status === "PENDING"
-                    ? "Update Verification Submission"
-                    : "Submit for Verification"}
+                    ? t("updateButton")
+                    : t("submitButton")}
               </span>
             </button>
           </form>
@@ -758,14 +738,14 @@ export function TechnicianVerificationView() {
                       rel="noopener noreferrer"
                       className="btn-agri btn-agri-outline border border-border bg-background px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-surface-tint hover:text-primary"
                     >
-                      Open in New Tab
+                      {t("openInNewTab")}
                     </a>
                     <button
                       type="button"
                       onClick={closePreview}
                       className="btn-agri btn-agri-primary px-4 py-1.5 text-xs font-semibold text-white"
                     >
-                      Close
+                      {t("close")}
                     </button>
                   </div>
                 </div>

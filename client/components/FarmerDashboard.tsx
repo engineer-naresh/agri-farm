@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
   ApiError,
@@ -41,6 +42,8 @@ function readBlobAsDataUrl(blob: Blob): Promise<string | null> {
 }
 
 export function FarmerDashboard() {
+  const t = useTranslations("farmerDashboard");
+  const locale = useLocale();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -135,23 +138,23 @@ export function FarmerDashboard() {
     const remainingSlots = MAX_IMAGES - photos.length;
 
     if (remainingSlots <= 0) {
-      setError(`You can upload up to ${MAX_IMAGES} images per diagnosis.`);
+      setError(t("errMaxImages", { max: MAX_IMAGES }));
       event.target.value = "";
       return;
     }
 
     const toRead = incoming.slice(0, remainingSlots);
     if (incoming.length > remainingSlots) {
-      setError(`Only up to ${MAX_IMAGES} photos are allowed per diagnosis.`);
+      setError(t("errMaxImages", { max: MAX_IMAGES }));
     }
 
     for (const file of toRead) {
       if (!ALLOWED_MIME_TYPES.has(file.type)) {
-        setError(`${file.name}: only PNG and JPEG images are allowed.`);
+        setError(t("errOnlyPngJpeg", { name: file.name }));
         continue;
       }
       if (file.size > MAX_FILE_SIZE_BYTES) {
-        setError(`${file.name}: exceeds 10 MB limit.`);
+        setError(t("errFileTooLarge", { name: file.name }));
         continue;
       }
       const reader = new FileReader();
@@ -187,16 +190,16 @@ export function FarmerDashboard() {
     setError(null);
 
     if (photos.length === 0) {
-      setError("Please add at least 1 PNG or JPEG photo.");
+      setError(t("errAtLeastOnePhoto"));
       return;
     }
     if (!cropCode) {
-      setError("Please select a crop or animal type.");
+      setError(t("errSelectCrop"));
       return;
     }
     const trimmed = description.trim();
     if (!trimmed) {
-      setError("Please describe your problem.");
+      setError(t("errEnterDescription"));
       return;
     }
 
@@ -205,6 +208,7 @@ export function FarmerDashboard() {
       const result = await createAiRequestApi({
         cropCode,
         description: trimmed,
+        language: locale === "en" ? "en" : "ne",
         images: photos.map((p) => ({ name: p.name, dataUrl: p.dataUrl })),
       });
       clearPendingDiagnosis();
@@ -215,7 +219,7 @@ export function FarmerDashboard() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Failed to run AI diagnosis."
+          : t("errAiFailed")
       );
     } finally {
       setIsSubmitting(false);
@@ -227,19 +231,19 @@ export function FarmerDashboard() {
 
   const statCards = [
     {
-      label: "Active Bookings",
+      label: t("statActiveBookings"),
       value: activeBookingsCount,
       href: "/dashboard/farmer/bookings",
       accent: "from-accent to-primary",
     },
     {
-      label: "AI Requests",
+      label: t("statAiRequests"),
       value: aiRequestsCount,
       href: "/dashboard/farmer/history",
       accent: "from-[#3a8d5a] to-[#1e5c3a]",
     },
     {
-      label: "Pending Payments",
+      label: t("statPendingPayments"),
       value: pendingPaymentsCount,
       href: "/dashboard/farmer/bookings",
       accent: "from-[#d99b26] to-[#a66d14]",
@@ -282,14 +286,14 @@ export function FarmerDashboard() {
         <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-xl font-extrabold tracking-tight text-foreground sm:text-2xl">
-              New Diagnosis
+              {t("newDiagnosisTitle")}
             </h1>
             <p className="mt-0.5 text-xs text-muted sm:text-sm">
-              Upload crop or animal photos to get instant AI preliminary guidance.
+              {t("newDiagnosisSubtitle")}
             </p>
           </div>
           <span className="rounded-full border border-accent/25 bg-surface-tint px-3 py-1 text-xs font-semibold text-primary">
-            {photos.length}/{MAX_IMAGES} photos
+            {t("photosCount", { count: photos.length, max: MAX_IMAGES })}
           </span>
         </div>
 
@@ -320,7 +324,7 @@ export function FarmerDashboard() {
                   <button
                     type="button"
                     onClick={() => handleRemovePhoto(photo.id)}
-                    aria-label={`Remove ${photo.name}`}
+                    aria-label={t("removePhoto", { name: photo.name })}
                     className="btn-agri absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center bg-foreground/85 text-xs text-white hover:bg-foreground"
                   >
                     ×
@@ -348,7 +352,7 @@ export function FarmerDashboard() {
                     <circle cx="8.5" cy="8.5" r="1.5" />
                     <path d="m21 15-5-5L5 21" />
                   </svg>
-                  <span>Photo</span>
+                  <span>{t("photoSlot")}</span>
                 </button>
               )}
 
@@ -358,15 +362,15 @@ export function FarmerDashboard() {
                   onClick={() => fileInputRef.current?.click()}
                   className="btn-agri-outline flex h-28 w-28 flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-primary/30 bg-surface-tint/45 text-xs font-semibold text-primary transition-all hover:-translate-y-0.5 hover:border-accent hover:bg-surface-tint active:scale-95 cursor-pointer sm:h-32 sm:w-32"
                 >
-                  <span>Add Photo</span>
+                  <span>{t("addPhoto")}</span>
                   <span className="text-lg leading-none">+</span>
                 </button>
               )}
             </div>
             <p className="mt-2 text-[11px] text-muted" suppressHydrationWarning>
               {isRestoringPhotos
-                ? "Restoring attached photos..."
-                : `PNG or JPEG only, up to ${MAX_IMAGES} photos (max 10 MB each).`}
+                ? t("restoringPhotos")
+                : t("uploadHint", { max: MAX_IMAGES })}
             </p>
           </div>
 
@@ -375,7 +379,7 @@ export function FarmerDashboard() {
               htmlFor="dashboard-crop-type"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Crop / Animal Type
+              {t("cropTypeLabel")}
             </label>
             <div className="relative">
               <select
@@ -389,11 +393,11 @@ export function FarmerDashboard() {
               >
                 <option value="">
                   {cropOptions.length === 0
-                    ? "No crops in database catalog yet"
-                    : "Select Crop or Animal"}
+                    ? t("noCrops")
+                    : t("selectCrop")}
                 </option>
                 {cropItems.length > 0 && (
-                  <optgroup label="Crops">
+                  <optgroup label={t("cropsGroup")}>
                     {cropItems.map((option) => (
                       <option key={option.code} value={option.code}>
                         {option.name}
@@ -402,7 +406,7 @@ export function FarmerDashboard() {
                   </optgroup>
                 )}
                 {animalItems.length > 0 && (
-                  <optgroup label="Animals">
+                  <optgroup label={t("animalsGroup")}>
                     {animalItems.map((option) => (
                       <option key={option.code} value={option.code}>
                         {option.name}
@@ -431,7 +435,7 @@ export function FarmerDashboard() {
               htmlFor="dashboard-description"
               className="mb-1.5 block text-xs font-semibold text-muted"
             >
-              Description
+              {t("descriptionLabel")}
             </label>
             <textarea
               id="dashboard-description"
@@ -441,7 +445,7 @@ export function FarmerDashboard() {
                 setDescription(e.target.value);
                 setError(null);
               }}
-              placeholder="Describe your problem here."
+              placeholder={t("descriptionPlaceholder")}
               className="w-full resize-none rounded-2xl border border-border bg-background/80 px-4 py-3 text-sm text-foreground placeholder:text-muted/70 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
             />
           </div>
@@ -460,7 +464,7 @@ export function FarmerDashboard() {
             disabled={isSubmitting}
             className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 sm:text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
-            <span>{isSubmitting ? "Analyzing..." : "Get AI Answer"}</span>
+            <span>{isSubmitting ? t("analyzing") : t("submitButton")}</span>
             <svg
               aria-hidden="true"
               className="h-4 w-4"
