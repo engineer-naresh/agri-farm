@@ -468,6 +468,10 @@ export async function listMyBookings(
       final_rejection_reason: string | null;
       final_payout_status: string | null;
       tech_has_payout_account: boolean;
+      review_id: string | null;
+      review_rating: number | null;
+      review_comment: string | null;
+      review_created_at: Date | null;
       created_at: Date;
     }>(
       `
@@ -524,6 +528,10 @@ export async function listMyBookings(
         (SELECT p.rejection_reason FROM payments p WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' ORDER BY p.created_at DESC LIMIT 1) AS final_rejection_reason,
         (SELECT pp.status::text FROM payment_payouts pp JOIN payments p ON p.id = pp.payment_id WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' ORDER BY pp.created_at DESC LIMIT 1) AS final_payout_status,
         (tp.payout_method IS NOT NULL AND COALESCE(btrim(tp.payout_account_name), '') <> '' AND COALESCE(btrim(tp.payout_account_number), '') <> '') AS tech_has_payout_account,
+        rv.id AS review_id,
+        rv.rating AS review_rating,
+        rv.comment AS review_comment,
+        rv.created_at AS review_created_at,
         b.created_at
       FROM bookings b
       JOIN users f ON f.id = b.farmer_id
@@ -533,6 +541,7 @@ export async function listMyBookings(
       LEFT JOIN ai_requests ar ON ar.id = b.ai_request_id
       LEFT JOIN crops c ON c.id = ar.crop_id
       LEFT JOIN chat_rooms cr ON cr.booking_id = b.id
+      LEFT JOIN reviews rv ON rv.booking_id = b.id
       WHERE ${filterCol} = :userId
       ORDER BY b.created_at DESC
       `,
@@ -620,6 +629,15 @@ export async function listMyBookings(
         finalRejectionReason: r.final_rejection_reason,
         finalPayoutStatus: r.final_payout_status,
         techHasPayoutAccount: Boolean(r.tech_has_payout_account),
+        reviewed: Boolean(r.review_id),
+        review: r.review_id
+          ? {
+              id: r.review_id,
+              rating: Number(r.review_rating),
+              comment: r.review_comment ?? "",
+              createdAt: r.review_created_at,
+            }
+          : null,
         createdAt: r.created_at,
         images: r.ai_request_id ? (imagesByRequest.get(r.ai_request_id) ?? []) : [],
       })),
@@ -907,6 +925,166 @@ export async function completeBooking(
   }
 }
 
+export async function submitBookingReview(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const farmerId = req.auth?.sub;
+  const bookingId = paramStr(req.params.id);
+  if (!farmerId) {
+    res.status(401).json({ message: "Authentication required." });
+    return;
+  }
+  if (!UUID_REGEX.test(bookingId)) {
+    res.status(400).json({ message: "Invalid booking ID." });
+    return;
+  }
+
+  const body = req.body as { rating?: unknown; comment?: unknown } | undefined;
+  const rawRating = body?.rating;
+  const rating =
+    typeof rawRating === "number" && Number.isInteger(rawRating)
+      ? rawRating
+      : typeof rawRating === "string" && /^[1-5]$/.test(rawRating.trim())
+        ? Number(rawRating.trim())
+        : NaN;
+
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    res.status(400).json({ message: "Rating must be an integer between 1 and 5." });
+    return;
+  }
+
+  const rawComment = typeof body?.comment === "string" ? body.comment.trim() : "";
+  if (rawComment.length > 1000) {
+    res.status(400).json({ message: "Comment must be 1000 characters or fewer." });
+    return;
+  }
+  const comment = rawComment.length > 0 ? rawComment : null;
+
+  const transaction = await sequelize.transaction();
+  try {
+    const [booking] = await sequelize.query<{
+      id: string;
+      farmer_id: string;
+      technician_id: string;
+      status: string;
+    }>(
+      `
+      SELECT id, farmer_id, technician_id, status::text AS status
+      FROM bookings
+      WHERE id = :bookingId
+      FOR UPDATE
+      `,
+      { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (!booking) {
+      await transaction.rollback();
+      res.status(404).json({ message: "Booking not found." });
+      return;
+    }
+
+    if (booking.farmer_id !== farmerId) {
+      await transaction.rollback();
+      res.status(403).json({ message: "Only the booking's farmer can submit a review." });
+      return;
+    }
+
+    if (booking.status !== "COMPLETED") {
+      await transaction.rollback();
+      res.status(400).json({ message: "Reviews can only be submitted after the booking is completed." });
+      return;
+    }
+
+    const [existing] = await sequelize.query<{ id: string }>(
+      `SELECT id FROM reviews WHERE booking_id = :bookingId LIMIT 1`,
+      { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
+    );
+
+    if (existing) {
+      await transaction.rollback();
+      res.status(409).json({ message: "A review has already been submitted for this booking." });
+      return;
+    }
+
+    const [created] = await sequelize.query<{
+      id: string;
+      booking_id: string;
+      farmer_id: string;
+      technician_id: string;
+      rating: number;
+      comment: string | null;
+      created_at: Date;
+    }>(
+      `
+      INSERT INTO reviews (id, booking_id, farmer_id, technician_id, rating, comment, created_at)
+      VALUES (gen_random_uuid(), :bookingId, :farmerId, :technicianId, :rating, :comment, NOW())
+      RETURNING id, booking_id, farmer_id, technician_id, rating, comment, created_at
+      `,
+      {
+        replacements: {
+          bookingId,
+          farmerId,
+          technicianId: booking.technician_id,
+          rating,
+          comment,
+        },
+        type: QueryTypes.SELECT,
+        transaction,
+      }
+    );
+
+    if (!created) {
+      await transaction.rollback();
+      res.status(500).json({ message: "Failed to save review." });
+      return;
+    }
+
+    const notifBody = comment
+      ? `A farmer rated your consultation ${rating}/5: "${comment.slice(0, 120)}${comment.length > 120 ? "..." : ""}"`
+      : `A farmer rated your consultation ${rating}/5.`;
+
+    await sequelize.query(
+      `
+      INSERT INTO notifications (id, user_id, type, title, body, channel, status, related_entity_type, related_entity_id, created_at)
+      VALUES (gen_random_uuid(), :techId, 'REVIEW_RECEIVED', 'New farmer review', :body, 'IN_APP', 'PENDING', 'BOOKING', :bookingId, NOW())
+      `,
+      {
+        replacements: {
+          techId: booking.technician_id,
+          body: notifBody,
+          bookingId,
+        },
+        transaction,
+      }
+    );
+
+    await transaction.commit();
+    res.status(201).json({
+      review: {
+        id: created.id,
+        bookingId: created.booking_id,
+        farmerId: created.farmer_id,
+        technicianId: created.technician_id,
+        rating: Number(created.rating),
+        comment: created.comment ?? "",
+        createdAt: created.created_at,
+      },
+    });
+  } catch (error: unknown) {
+    await transaction.rollback();
+    const pgCode =
+      (error as { parent?: { code?: string }; original?: { code?: string } })?.parent?.code ??
+      (error as { original?: { code?: string } })?.original?.code;
+    if (pgCode === "23505") {
+      res.status(409).json({ message: "A review has already been submitted for this booking." });
+      return;
+    }
+    console.error("Submit booking review error:", error);
+    res.status(500).json({ message: "Failed to submit review." });
+  }
+}
+
 /* ---------- Real Consultation Chat (Rooms + Messages) ---------- */
 
 export async function listMyChatRooms(
@@ -929,6 +1107,7 @@ export async function listMyChatRooms(
       technician_name: string;
       booking_status: string;
       final_paid: boolean;
+      reviewed: boolean;
       scheduled_start_at: Date;
       farmer_note: string | null;
       last_message: string | null;
@@ -949,6 +1128,9 @@ export async function listMyChatRooms(
           SELECT 1 FROM payments p
           WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status IN ('ADMIN_CONFIRMED', 'SUCCESS')
         ) AS final_paid,
+        EXISTS (
+          SELECT 1 FROM reviews rv WHERE rv.booking_id = b.id
+        ) AS reviewed,
         b.scheduled_start_at,
         b.farmer_note,
         lm.content AS last_message,
@@ -987,6 +1169,7 @@ export async function listMyChatRooms(
       technicianName: r.technician_name,
       bookingStatus: r.booking_status,
       finalPaid: Boolean(r.final_paid),
+      reviewed: Boolean(r.reviewed),
       scheduledStartAt: r.scheduled_start_at,
       farmerNote: r.farmer_note ?? "",
       unreadCount: Number(r.unread_count ?? 0),

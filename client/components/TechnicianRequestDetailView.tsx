@@ -370,6 +370,44 @@ export function TechnicianRequestDetailView({
             </div>
           )}
 
+          {booking.reviewed && booking.review && (
+            <section className="rounded-3xl border border-amber-200 bg-amber-50/70 p-6 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-foreground">
+                  {t("farmerReviewTitle")}
+                </h2>
+                <span className="text-xs text-muted">
+                  {t("reviewedOn", { date: formatDate(booking.review.createdAt) })}
+                </span>
+              </div>
+              <div className="mt-2.5 flex items-center gap-1 text-amber-500">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <svg
+                    key={star}
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="h-5 w-5"
+                    fill={star <= booking.review!.rating ? "currentColor" : "none"}
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                  </svg>
+                ))}
+                <span className="ml-1.5 text-sm font-bold text-amber-900">
+                  {booking.review.rating}/5
+                </span>
+              </div>
+              <p className="mt-3 rounded-2xl border border-amber-200/80 bg-white/85 px-4 py-3 text-sm text-foreground/90">
+                {booking.review.comment
+                  ? booking.review.comment
+                  : t("noReviewComment")}
+              </p>
+            </section>
+          )}
+
           {isConfirmed && (
             <Link
               href={`/dashboard/technician/chat?bookingId=${encodeURIComponent(

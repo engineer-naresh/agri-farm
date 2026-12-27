@@ -11,6 +11,7 @@ import {
   listMyChatRooms,
   postBookingMessage,
   rejectBooking,
+  submitBookingReview,
 } from "./consultation.controller.js";
 
 const consultationRouter: Router = Router();
@@ -22,6 +23,7 @@ consultationRouter.get("/bookings/my", requireAuth, listMyBookings);
 consultationRouter.patch("/bookings/:id/accept", requireAuth, requireRole("TECHNICIAN"), acceptBooking);
 consultationRouter.patch("/bookings/:id/reject", requireAuth, requireRole("TECHNICIAN"), rejectBooking);
 consultationRouter.patch("/bookings/:id/complete", requireAuth, requireRole("TECHNICIAN"), completeBooking);
+consultationRouter.post("/bookings/:id/review", requireAuth, requireRole("FARMER"), submitBookingReview);
 
 consultationRouter.get("/chat-rooms", requireAuth, listMyChatRooms);
 consultationRouter.get("/chat-rooms/:bookingId/messages", requireAuth, getBookingMessages);

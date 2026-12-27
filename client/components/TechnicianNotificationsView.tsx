@@ -23,6 +23,13 @@ function getActionForTechNotification(item: NotificationApiItem): {
       toneClass: "bg-harvest",
     };
   }
+  if (item.type === "REVIEW_RECEIVED" && item.relatedEntityId) {
+    return {
+      label: "View Review",
+      href: `/dashboard/technician/requests/${encodeURIComponent(item.relatedEntityId)}`,
+      toneClass: "bg-amber-500",
+    };
+  }
   if (item.type.includes("APPROVE")) {
     return {
       label: "Go to Dashboard",
@@ -149,11 +156,13 @@ export function TechnicianNotificationsView() {
             const actionLabel =
               item.type === "NEW_BOOKING" && item.relatedEntityId
                 ? t("actionViewRequest")
-                : item.type.includes("APPROVE")
-                  ? t("actionGoDashboard")
-                  : item.type.includes("PAYMENT")
-                    ? t("actionOpenChats")
-                    : t("actionViewDashboard");
+                : item.type === "REVIEW_RECEIVED" && item.relatedEntityId
+                  ? t("actionViewReview")
+                  : item.type.includes("APPROVE")
+                    ? t("actionGoDashboard")
+                    : item.type.includes("PAYMENT")
+                      ? t("actionOpenChats")
+                      : t("actionViewDashboard");
             return (
               <article
                 key={item.id}

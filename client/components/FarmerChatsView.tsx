@@ -302,15 +302,35 @@ export function FarmerChatsView() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {activeRoom.finalPaid && (
-                <Link
-                  href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
-                    activeRoom.technicianId
-                  )}`}
-                  aria-label={t("rebookAria", { name: activeRoom.technicianName })}
-                  className="btn-agri btn-agri-primary inline-flex items-center px-4 py-1.5 text-xs font-semibold text-white"
-                >
-                  {t("rebookTechnician")}
-                </Link>
+                <>
+                  {activeRoom.reviewed ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
+                      <span aria-hidden="true">★</span>
+                      {t("reviewedBadge")}
+                    </span>
+                  ) : (
+                    <Link
+                      href={`/dashboard/farmer/review?bookingId=${encodeURIComponent(
+                        activeRoom.bookingId
+                      )}`}
+                      aria-label={t("leaveReviewAria", {
+                        name: activeRoom.technicianName,
+                      })}
+                      className="btn-agri btn-agri-outline inline-flex items-center border border-amber-400 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      ★ {t("leaveReview")}
+                    </Link>
+                  )}
+                  <Link
+                    href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
+                      activeRoom.technicianId
+                    )}`}
+                    aria-label={t("rebookAria", { name: activeRoom.technicianName })}
+                    className="btn-agri btn-agri-primary inline-flex items-center px-4 py-1.5 text-xs font-semibold text-white"
+                  >
+                    {t("rebookTechnician")}
+                  </Link>
+                </>
               )}
               <span
                 className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${

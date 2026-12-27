@@ -568,6 +568,13 @@ export interface AttachedImageApiItem {
   hasFile: boolean;
 }
 
+export interface BookingReviewApiItem {
+  id: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+
 export interface BookingApiItem {
   id: string;
   aiRequestId: string | null;
@@ -598,6 +605,8 @@ export interface BookingApiItem {
   finalRejectionReason?: string | null;
   finalPayoutStatus?: string | null;
   techHasPayoutAccount?: boolean;
+  reviewed?: boolean;
+  review?: BookingReviewApiItem | null;
   createdAt: string;
   images: AttachedImageApiItem[];
 }
@@ -611,6 +620,7 @@ export interface ChatRoomApiItem {
   technicianName: string;
   bookingStatus: string;
   finalPaid: boolean;
+  reviewed?: boolean;
   scheduledStartAt: string;
   farmerNote: string;
   lastMessage: string | null;
@@ -746,6 +756,16 @@ export async function submitBookingPaymentApi(
   });
   notifyAdminDataUpdated();
   return res;
+}
+
+export function submitBookingReviewApi(
+  id: string,
+  payload: { rating: number; comment?: string }
+): Promise<{ review: BookingReviewApiItem & { bookingId: string; farmerId: string; technicianId: string } }> {
+  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/review`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function completeBookingApi(

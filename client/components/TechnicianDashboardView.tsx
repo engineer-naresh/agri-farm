@@ -20,7 +20,30 @@ import {
 } from "@/lib/api";
 import { ProtectedImage } from "@/components/ProtectedImage";
 
-type DashboardTab = "requests" | "payouts" | "history";
+type DashboardTab = "requests" | "payouts" | "history" | "reviews";
+
+function StarIcon({
+  filled,
+  className = "h-4 w-4",
+}: {
+  filled: boolean;
+  className?: string;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={className}
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    </svg>
+  );
+}
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -183,6 +206,24 @@ export function TechnicianDashboardView({
   const newRequests = bookings.filter((b) => b.status === "PENDING_TECHNICIAN").length;
   const solved = bookings.filter((b) => b.status === "COMPLETED").length;
 
+  const reviewedBookings = bookings
+    .filter((b) => Boolean(b.reviewed && b.review))
+    .sort((a, b) => {
+      const aTime = new Date(a.review?.createdAt ?? a.createdAt).getTime();
+      const bTime = new Date(b.review?.createdAt ?? b.createdAt).getTime();
+      return bTime - aTime;
+    });
+  const reviewCount = reviewedBookings.length;
+  const avgRating =
+    reviewCount > 0
+      ? (
+          reviewedBookings.reduce(
+            (sum, b) => sum + (b.review?.rating ?? 0),
+            0
+          ) / reviewCount
+        ).toFixed(1)
+      : null;
+
   const activeRows = bookings.filter(
     (b) =>
       b.status === "PENDING_TECHNICIAN" ||
@@ -198,7 +239,7 @@ export function TechnicianDashboardView({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-3xl border border-border bg-surface-solid/90 p-5 shadow-xs">
           <span className="text-xs font-semibold text-muted">{t("statNewRequests")}</span>
           <p className="mt-2 text-3xl font-extrabold text-foreground">{newRequests}</p>
@@ -215,6 +256,26 @@ export function TechnicianDashboardView({
             Rs {confirmedNetEarnings}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setActiveTab("reviews")}
+          className="cursor-pointer rounded-3xl border border-border bg-surface-solid/90 p-5 text-left shadow-xs transition-colors hover:border-amber-300 hover:bg-amber-50/40"
+        >
+          <span className="text-xs font-semibold text-muted">
+            {t("statRating")}
+          </span>
+          <div className="mt-2 flex items-baseline gap-2">
+            <p className="inline-flex items-center gap-1.5 text-3xl font-extrabold text-foreground">
+              <StarIcon filled className="h-6 w-6 text-amber-500" />
+              <span>{avgRating ?? "—"}</span>
+            </p>
+            <span className="text-xs font-medium text-muted">
+              {reviewCount > 0
+                ? t("statReviewsCount", { count: reviewCount })
+                : t("statReviewsEmpty")}
+            </span>
+          </div>
+        </button>
       </div>
 
       <div role="tablist" className="flex flex-wrap gap-3">
@@ -225,18 +286,34 @@ export function TechnicianDashboardView({
               label: t("tabRequests"),
               badge: newRequests,
               badgeLabel: t("pendingRequestsBadge", { count: newRequests }),
+              tone: "harvest",
             },
             {
               key: "payouts",
               label: t("tabPayouts"),
               badge: pendingPayoutCount,
               badgeLabel: t("pendingPayoutsBadge", { count: pendingPayoutCount }),
+              tone: "harvest",
             },
-            { key: "history", label: t("tabHistory"), badge: 0, badgeLabel: "" },
+            {
+              key: "history",
+              label: t("tabHistory"),
+              badge: 0,
+              badgeLabel: "",
+              tone: "neutral",
+            },
+            {
+              key: "reviews",
+              label: t("tabReviews"),
+              badge: reviewCount,
+              badgeLabel: t("statReviewsCount", { count: reviewCount }),
+              tone: "neutral",
+            },
           ] as const
         ).map((tab) => {
           const isActive = activeTab === tab.key;
           const showBadge = tab.badge > 0;
+          const isAlert = tab.tone === "harvest";
           return (
             <button
               key={tab.key}
@@ -250,7 +327,7 @@ export function TechnicianDashboardView({
                   : "btn-agri-outline border border-border bg-surface-solid text-foreground hover:bg-surface-tint hover:text-primary"
               }`}
             >
-              {showBadge && (
+              {showBadge && isAlert && (
                 <span aria-hidden="true" className="relative flex h-2 w-2 shrink-0">
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
@@ -263,7 +340,9 @@ export function TechnicianDashboardView({
                   className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
                     isActive
                       ? "bg-white/25 text-white"
-                      : "bg-harvest text-white shadow-xs"
+                      : isAlert
+                        ? "bg-harvest text-white shadow-xs"
+                        : "bg-amber-100 text-amber-900"
                   }`}
                 >
                   {tab.badge}
@@ -469,6 +548,70 @@ export function TechnicianDashboardView({
             </div>
           )}
         </div>
+      ) : activeTab === "reviews" ? (
+        reviewedBookings.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-border bg-surface-solid/90 px-6 py-12 text-center text-sm text-muted">
+            {t("noReviews")}
+          </div>
+        ) : (
+          <div className="space-y-3.5">
+            {reviewedBookings.map((row) => {
+              const review = row.review!;
+              return (
+                <article
+                  key={review.id}
+                  className="rounded-3xl border border-border bg-surface-solid/95 p-5 shadow-xs sm:p-6"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-bold text-foreground">
+                          {row.farmerName}
+                        </p>
+                        <span className="text-xs text-muted">
+                          · {row.farmerDistrict} ·{" "}
+                          {t("reviewBookingRef", { id: row.id.slice(0, 8) })}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted">
+                        {formatDate(review.createdAt)}
+                      </p>
+                    </div>
+
+                    <div
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-amber-500"
+                      aria-label={t("reviewBadge", { rating: review.rating })}
+                    >
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <StarIcon
+                          key={star}
+                          filled={star <= review.rating}
+                          className="h-3.5 w-3.5"
+                        />
+                      ))}
+                      <span className="ml-1 text-xs font-bold text-amber-900">
+                        {t("reviewBadge", { rating: review.rating })}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 rounded-2xl border border-amber-200/70 bg-amber-50/40 px-4 py-3 text-sm text-foreground/90">
+                    {review.comment ? review.comment : t("reviewNoComment")}
+                  </p>
+
+                  <div className="mt-3 flex justify-end">
+                    <Link
+                      href={`/dashboard/technician/requests/${encodeURIComponent(row.id)}`}
+                      className="btn-agri btn-agri-outline border border-border bg-surface-solid px-4 py-1.5 text-xs font-semibold text-primary hover:bg-surface-tint"
+                    >
+                      {t("viewBooking")}
+                    </Link>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
       ) : (
         <div className="overflow-hidden rounded-3xl border border-border bg-surface-solid/90 shadow-xs">
           {tableRows.length === 0 ? (
@@ -499,7 +642,15 @@ export function TechnicianDashboardView({
                     return (
                       <tr key={row.id} className="hover:bg-surface-tint/35">
                         <td className="px-5 py-4">
-                          <p className="font-semibold text-foreground">{row.farmerName}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-foreground">{row.farmerName}</p>
+                            {row.reviewed && row.review && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                                <StarIcon filled className="h-3 w-3 text-amber-500" />
+                                {t("reviewBadge", { rating: row.review.rating })}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-muted">
                             {row.farmerDistrict}
                             {row.images.length > 0 && (

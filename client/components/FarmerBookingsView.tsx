@@ -395,14 +395,31 @@ export function FarmerBookingsView() {
                   )}
 
                   {booking.status === "COMPLETED" && booking.finalConfirmed && (
-                    <Link
-                      href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
-                        booking.technicianId
-                      )}`}
-                      className="btn-agri btn-agri-primary px-5 py-2 text-xs font-semibold text-white"
-                    >
-                      {t("rebook")}
-                    </Link>
+                    <>
+                      {booking.reviewed && booking.review ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900">
+                          <span aria-hidden="true">★</span>
+                          {t("reviewedBadge", { rating: booking.review.rating })}
+                        </span>
+                      ) : (
+                        <Link
+                          href={`/dashboard/farmer/review?bookingId=${encodeURIComponent(
+                            booking.id
+                          )}`}
+                          className="btn-agri btn-agri-outline border border-amber-400 bg-amber-50 px-5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                        >
+                          ★ {t("leaveReview")}
+                        </Link>
+                      )}
+                      <Link
+                        href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
+                          booking.technicianId
+                        )}`}
+                        className="btn-agri btn-agri-primary px-5 py-2 text-xs font-semibold text-white"
+                      >
+                        {t("rebook")}
+                      </Link>
+                    </>
                   )}
 
                   {isTerminal && (
@@ -414,6 +431,15 @@ export function FarmerBookingsView() {
                     </Link>
                   )}
                 </div>
+
+                {booking.reviewed && booking.review?.comment && (
+                  <p className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50/50 px-3.5 py-2 text-xs text-foreground/85">
+                    <span className="font-semibold text-amber-900">
+                      {t("yourReviewLabel")}
+                    </span>{" "}
+                    {booking.review.comment}
+                  </p>
+                )}
               </article>
             );
           })}

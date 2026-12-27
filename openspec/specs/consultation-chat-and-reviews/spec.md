@@ -67,12 +67,27 @@ When a farmer's consultation chat has a confirmed final payment (`finalPaid = tr
 - **THEN** a **Rebook Technician** button appears and links to `/dashboard/farmer/book-technician?technicianId=<technicianId>`
 
 ### Requirement: Single Review per Completed Booking
-Only the booking's farmer SHALL be able to submit a `reviews` row for a `COMPLETED` booking, with an integer `rating` between 1 and 5 (`reviews_rating_check`) and an optional `comment`. The database MUST enforce a unique constraint on `reviews.booking_id`.
+Only the booking's farmer SHALL be able to submit a `reviews` row for a `COMPLETED` booking via `POST /api/v1/bookings/:id/review`, with an integer `rating` between 1 and 5 (`reviews_rating_check`) and an optional `comment` (max 1000 characters). The database MUST enforce a unique constraint on `reviews.booking_id`. Submitting a review SHALL create an `IN_APP` `REVIEW_RECEIVED` notification for the assigned technician linked to the booking (`related_entity_type = 'BOOKING'`, `related_entity_id = bookingId`).
 
 #### Scenario: Submit valid review
 - **WHEN** the booking's farmer submits a rating of 4 with a comment after the booking reaches `COMPLETED`
-- **THEN** the system persists the `reviews` row linked to the booking, farmer, and technician
+- **THEN** the system persists the `reviews` row linked to the booking, farmer, and technician and notifies the technician with `REVIEW_RECEIVED`
 
 #### Scenario: Reject duplicate or premature review
 - **WHEN** a farmer attempts to submit a second review for the same booking or review a booking that is not `COMPLETED`
 - **THEN** the system rejects the request
+
+### Requirement: Farmer Review UI and Entry Points
+The frontend SHALL provide `/dashboard/farmer/review?bookingId=<id>` with a 1–5 star rating selector, optional comment box (1000-character limit), and localized EN/NE states (loading, error, not completed, already reviewed, submitted confirmation with **Rebook Technician** and **Back to My Bookings**). Settled bookings (`status === "COMPLETED" && finalConfirmed`) on My Bookings and paid chat headers (`finalPaid = true`) SHALL show **Leave Review** before submission and a **Reviewed** badge afterward.
+
+#### Scenario: Review entry points toggle after submission
+- **WHEN** a farmer submits a review for a settled booking
+- **THEN** My Bookings displays **Reviewed · X/5** (with the submitted comment when present) and the paid chat header displays **Reviewed** instead of **Leave Review**
+
+### Requirement: Technician Review Visibility and Notification Routing
+`GET /api/v1/bookings/my` SHALL return `reviewed` and `review` (`{ id, rating, comment, createdAt }`) for both farmers and technicians, and `GET /api/v1/chat-rooms` SHALL return `reviewed`. The technician dashboard (`/dashboard/technician`) SHALL display a clickable **Average Rating** KPI card, a **Reviews** tab listing all received reviews newest first with stars, comment, farmer metadata, and **View Booking** link, and compact `★ X/5` badges in the **History** table. `/dashboard/technician/requests/[id]` SHALL render a **Farmer Review** card for reviewed bookings, and `REVIEW_RECEIVED` notifications SHALL display **View Review** linking straight to that booking detail page.
+
+#### Scenario: Navigate from review notification to review card
+- **WHEN** a technician clicks **View Review** on a `REVIEW_RECEIVED` notification
+- **THEN** the app opens `/dashboard/technician/requests/[id]` showing the **Farmer Review** card with rating, date, and comment
+

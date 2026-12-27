@@ -51,6 +51,6 @@
 
 ## 7. Follow-Up (Not Started Yet)
 
-- [ ] 7.1 Build Farmer Review screen (`/dashboard/farmer/review`)
+- [x] 7.1 Build Farmer Review screen (`/dashboard/farmer/review`)
 - [ ] 7.2 Bootstrap `backend/src/index.ts`, Sequelize 6 models/migrations, and `seedAdmin.ts`
 - [ ] 7.3 Replace `localStorage`/`sessionStorage` stubs with live `/api/v1/*` and Supabase Storage integrations
