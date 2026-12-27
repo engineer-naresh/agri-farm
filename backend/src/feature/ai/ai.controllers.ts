@@ -55,11 +55,16 @@ type GeminiContent = { role: "user" | "model"; parts: GeminiPart[] };
 function extractGeminiText(raw: {
   candidates?: Array<{
     content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    finishReason?: string;
   }>;
 }): string {
   const partsList = raw.candidates?.[0]?.content?.parts ?? [];
-  const textPart = partsList.find((p) => !p.thought && typeof p.text === "string");
-  return textPart?.text ?? partsList[0]?.text ?? "";
+  const visibleText = partsList
+    .filter((p) => !p.thought && typeof p.text === "string")
+    .map((p) => p.text ?? "")
+    .join("");
+  if (visibleText) return visibleText;
+  return partsList.map((p) => (typeof p.text === "string" ? p.text : "")).join("");
 }
 
 function appendGeminiTurn(
@@ -337,7 +342,7 @@ async function callGeminiFollowUp(input: {
   const systemText = [
     "You are a helpful agricultural preliminary triage assistant continuing a follow-up conversation with a farmer in Nepal.",
     "Never claim a confirmed diagnosis or prescribe unverified chemical dosages. Recommend booking a verified technician if symptoms worsen, spread quickly, or appear severe/urgent.",
-    "Keep replies practical, concise, direct to the farmer's follow-up question, and easy to read (short paragraphs or simple plain-text bullet points using '- ').",
+    "Keep replies practical, concise, direct to the farmer's follow-up question, and easy to read (short paragraphs or simple plain-text bullet points using '- '). Always complete your full thought and end with a finished sentence.",
     languageRule,
   ].join("\n");
 
@@ -395,7 +400,7 @@ async function callGeminiFollowUp(input: {
       contents,
       generationConfig: {
         temperature: 0.4,
-        maxOutputTokens: 1024,
+        maxOutputTokens: 4096,
       },
     }),
   });
@@ -413,8 +418,15 @@ async function callGeminiFollowUp(input: {
   const raw = (await res.json()) as {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      finishReason?: string;
     }>;
   };
+  const finishReason = raw.candidates?.[0]?.finishReason;
+  if (finishReason === "MAX_TOKENS") {
+    console.warn(
+      `Gemini follow-up response hit MAX_TOKENS limit (model=${GEMINI_MODEL}, language=${input.language}).`
+    );
+  }
   const reply = extractGeminiText(raw).trim();
   if (!reply) {
     throw new Error("Gemini returned an empty follow-up response.");
