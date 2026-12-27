@@ -5,35 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
+  type CropCatalogApiItem,
+  fetchCropCatalog,
+} from "@/lib/api";
+import {
   getAuthSession,
   getDashboardPathForRole,
   savePendingDiagnosis,
+  savePendingDiagnosisImages,
 } from "@/lib/auth";
 
 const MAX_IMAGES = 5;
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_MIME_TYPES = new Set(["image/png", "image/jpeg"]);
-
-const CATEGORY_GROUPS = [
-  {
-    label: "Crops",
-    options: [
-      { value: "crop:DHAN", label: "Dhan(Rice)" },
-      { value: "crop:MAKAI", label: "Makai(Maize)" },
-      { value: "crop:GEHU", label: "Gehu(Wheat)" },
-      { value: "crop:OTHER_CROP", label: "Others" },
-    ],
-  },
-  {
-    label: "Animals",
-    options: [
-      { value: "animal:COW", label: "Cow" },
-      { value: "animal:GOAT", label: "Goat" },
-      { value: "animal:POULTRY", label: "Poultry" },
-      { value: "animal:OTHER_ANIMAL", label: "Others" },
-    ],
-  },
-];
 
 interface SelectedImage {
   id: string;
@@ -41,10 +25,18 @@ interface SelectedImage {
   previewUrl: string;
 }
 
-function getCategoryLabel(value: string): string {
-  for (const group of CATEGORY_GROUPS) {
-    const match = group.options.find((opt) => opt.value === value);
-    if (match) return `${group.label} — ${match.label}`;
+function toCategoryValue(item: CropCatalogApiItem): string {
+  return `${item.subjectType === "ANIMAL" ? "animal" : "crop"}:${item.code}`;
+}
+
+function getCategoryLabel(
+  value: string,
+  options: CropCatalogApiItem[]
+): string {
+  const match = options.find((opt) => toCategoryValue(opt) === value);
+  if (match) {
+    const groupLabel = match.subjectType === "ANIMAL" ? "Animals" : "Crops";
+    return `${groupLabel} — ${match.name}`;
   }
   return value;
 }
@@ -53,6 +45,10 @@ export function HeroAiInput() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [images, setImages] = useState<SelectedImage[]>([]);
+  const [cropOptions, setCropOptions] = useState<CropCatalogApiItem[]>([]);
+  const [isLoadingCategories, setIsLoadingCategories] = useState(true);
+  const [categoriesError, setCategoriesError] = useState<string | null>(null);
+  const [categoryReloadKey, setCategoryReloadKey] = useState(0);
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +65,35 @@ export function HeroAiInput() {
       imagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    fetchCropCatalog()
+      .then((res) => {
+        if (!active) return;
+        setCropOptions(res.crops);
+        setCategoriesError(null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setCropOptions([]);
+        setCategoriesError("Failed to load categories. Please try again.");
+      })
+      .finally(() => {
+        if (!active) return;
+        setIsLoadingCategories(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [categoryReloadKey]);
+
+  const cropItems = cropOptions.filter((item) => item.subjectType === "CROP");
+  const animalItems = cropOptions.filter(
+    (item) => item.subjectType === "ANIMAL"
+  );
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const fileList = event.target.files;
@@ -127,7 +152,7 @@ export function HeroAiInput() {
     setError(null);
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
 
@@ -145,24 +170,35 @@ export function HeroAiInput() {
       return;
     }
 
-    savePendingDiagnosis({
-      category,
-      categoryLabel: getCategoryLabel(category),
-      description: trimmed,
-      imageCount: images.length,
-      imageNames: images.map((img) => img.file.name),
-      createdAt: new Date().toISOString(),
-    });
-
     setIsRedirecting(true);
+    try {
+      savePendingDiagnosis({
+        category,
+        categoryLabel: getCategoryLabel(category, cropOptions),
+        description: trimmed,
+        imageCount: images.length,
+        imageNames: images.map((img) => img.file.name),
+        createdAt: new Date().toISOString(),
+      });
 
-    const session = getAuthSession();
-    if (session) {
-      router.push(getDashboardPathForRole(session.role));
-    } else {
-      router.push("/signup?from=diagnosis");
+      await savePendingDiagnosisImages(
+        images.map((img) => ({
+          id: img.id,
+          name: img.file.name,
+          mimeType: img.file.type,
+          blob: img.file,
+        }))
+      );
+
+      const session = getAuthSession();
+      if (session) {
+        router.push(getDashboardPathForRole(session.role));
+      } else {
+        router.push("/signup?from=diagnosis");
+      }
+    } finally {
+      setIsRedirecting(false);
     }
-    setIsRedirecting(false);
   }
 
   return (
@@ -256,22 +292,44 @@ export function HeroAiInput() {
             <select
               id="diagnosis-category"
               value={category}
+              disabled={isLoadingCategories || cropOptions.length === 0}
               onChange={(e) => {
                 setCategory(e.target.value);
                 setError(null);
               }}
-              className="w-full appearance-none rounded-2xl border border-border bg-surface-solid/90 px-4 py-2.5 pr-10 text-sm text-foreground outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+              className="w-full appearance-none rounded-2xl border border-border bg-surface-solid/90 px-4 py-2.5 pr-10 text-sm text-foreground outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-70"
             >
-              <option value="">Select crop or animal category</option>
-              {CATEGORY_GROUPS.map((group) => (
-                <optgroup key={group.label} label={group.label}>
-                  {group.options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
+              <option value="">
+                {isLoadingCategories
+                  ? "Loading categories..."
+                  : cropOptions.length === 0
+                    ? "No categories available"
+                    : "Select crop or animal category"}
+              </option>
+              {cropItems.length > 0 && (
+                <optgroup label="Crops">
+                  {cropItems.map((option) => (
+                    <option
+                      key={option.id}
+                      value={toCategoryValue(option)}
+                    >
+                      {option.name}
                     </option>
                   ))}
                 </optgroup>
-              ))}
+              )}
+              {animalItems.length > 0 && (
+                <optgroup label="Animals">
+                  {animalItems.map((option) => (
+                    <option
+                      key={option.id}
+                      value={toCategoryValue(option)}
+                    >
+                      {option.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             <svg
               aria-hidden="true"
@@ -286,6 +344,22 @@ export function HeroAiInput() {
               <path d="m6 9 6 6 6-6" />
             </svg>
           </div>
+          {categoriesError && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-red-700">
+              <span>{categoriesError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLoadingCategories(true);
+                  setCategoriesError(null);
+                  setCategoryReloadKey((k) => k + 1);
+                }}
+                className="font-semibold text-primary hover:underline"
+              >
+                Retry
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Description */}

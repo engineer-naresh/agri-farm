@@ -1,4 +1,4 @@
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/index.js";
 import type { AuthenticatedRequest } from "../../shared/auth.middleware.js";
@@ -158,7 +158,7 @@ async function callGeminiDiagnosis(input: {
 }
 
 export async function listCrops(
-  _req: AuthenticatedRequest,
+  _req: Request,
   res: Response
 ): Promise<void> {
   try {

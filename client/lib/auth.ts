@@ -13,6 +13,141 @@ export interface PendingDiagnosisDraft {
   createdAt: string;
 }
 
+export interface PendingDiagnosisImage {
+  id: string;
+  name: string;
+  mimeType: string;
+  blob: Blob;
+}
+
+const PENDING_DIAGNOSIS_DB_NAME = "agrifarm_pending_diagnosis_db";
+const PENDING_DIAGNOSIS_STORE = "images";
+const PENDING_DIAGNOSIS_RECORD_KEY = "latest";
+
+function openPendingDiagnosisDb(): Promise<IDBDatabase | null> {
+  if (typeof window === "undefined" || !("indexedDB" in window)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const request = window.indexedDB.open(PENDING_DIAGNOSIS_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(PENDING_DIAGNOSIS_STORE)) {
+          db.createObjectStore(PENDING_DIAGNOSIS_STORE, { keyPath: "key" });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function savePendingDiagnosisImages(
+  images: PendingDiagnosisImage[]
+): Promise<void> {
+  const db = await openPendingDiagnosisDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PENDING_DIAGNOSIS_STORE, "readwrite");
+      const store = tx.objectStore(PENDING_DIAGNOSIS_STORE);
+      store.put({ key: PENDING_DIAGNOSIS_RECORD_KEY, items: images });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+export async function readPendingDiagnosisImages(): Promise<
+  PendingDiagnosisImage[]
+> {
+  const db = await openPendingDiagnosisDb();
+  if (!db) return [];
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PENDING_DIAGNOSIS_STORE, "readonly");
+      const store = tx.objectStore(PENDING_DIAGNOSIS_STORE);
+      const request = store.get(PENDING_DIAGNOSIS_RECORD_KEY);
+      request.onsuccess = () => {
+        const record = request.result as
+          | { key: string; items?: PendingDiagnosisImage[] }
+          | undefined;
+        const items = Array.isArray(record?.items)
+          ? record.items.filter(
+              (item): item is PendingDiagnosisImage =>
+                typeof item === "object" &&
+                item !== null &&
+                typeof item.id === "string" &&
+                typeof item.name === "string" &&
+                item.blob instanceof Blob
+            )
+          : [];
+        resolve(items);
+      };
+      request.onerror = () => resolve([]);
+      tx.oncomplete = () => db.close();
+      tx.onerror = () => {
+        db.close();
+        resolve([]);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve([]);
+      };
+    } catch {
+      db.close();
+      resolve([]);
+    }
+  });
+}
+
+export async function clearPendingDiagnosisImages(): Promise<void> {
+  const db = await openPendingDiagnosisDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PENDING_DIAGNOSIS_STORE, "readwrite");
+      const store = tx.objectStore(PENDING_DIAGNOSIS_STORE);
+      store.delete(PENDING_DIAGNOSIS_RECORD_KEY);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
 export interface PendingSignupDraft {
   email: string;
   phone: string;
@@ -110,6 +245,7 @@ export function clearPendingDiagnosis(): void {
   } catch {
     // Ignore storage errors
   }
+  void clearPendingDiagnosisImages();
 }
 
 export function savePendingSignup(draft: PendingSignupDraft): void {

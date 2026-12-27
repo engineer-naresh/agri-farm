@@ -11,7 +11,7 @@ import {
 
 const aiRouter: Router = Router();
 
-aiRouter.get("/crops", requireAuth, listCrops);
+aiRouter.get("/crops", listCrops);
 aiRouter.get("/requests", requireAuth, requireRole("FARMER"), listMyAiRequests);
 aiRouter.get("/requests/:id", requireAuth, requireRole("FARMER"), getAiRequestById);
 aiRouter.get(

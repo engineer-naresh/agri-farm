@@ -16,6 +16,7 @@ import {
 import {
   clearPendingDiagnosis,
   readPendingDiagnosis,
+  readPendingDiagnosisImages,
 } from "@/lib/auth";
 
 const MAX_IMAGES = 5;
@@ -26,6 +27,17 @@ interface UploadedPhoto {
   id: string;
   name: string;
   dataUrl: string;
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      resolve(typeof reader.result === "string" ? reader.result : null);
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
 }
 
 export function FarmerDashboard() {
@@ -39,6 +51,9 @@ export function FarmerDashboard() {
 
   const [initialDraft] = useState(() => readPendingDiagnosis());
   const [photos, setPhotos] = useState<UploadedPhoto[]>([]);
+  const [isRestoringPhotos, setIsRestoringPhotos] = useState(
+    Boolean(initialDraft && initialDraft.imageCount > 0)
+  );
   const [cropCode, setCropCode] = useState(
     initialDraft?.category?.split(":")[1] ?? ""
   );
@@ -74,6 +89,42 @@ export function FarmerDashboard() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!initialDraft || initialDraft.imageCount <= 0) return;
+    let active = true;
+
+    readPendingDiagnosisImages()
+      .then(async (savedImages) => {
+        if (!active || savedImages.length === 0) return;
+        const restored = await Promise.all(
+          savedImages.slice(0, MAX_IMAGES).map(async (item) => {
+            const dataUrl = await readBlobAsDataUrl(item.blob);
+            if (!dataUrl) return null;
+            return {
+              id: item.id,
+              name: item.name,
+              dataUrl,
+            };
+          })
+        );
+        if (!active) return;
+        const validPhotos = restored.filter(
+          (photo): photo is UploadedPhoto => photo !== null
+        );
+        if (validPhotos.length > 0) {
+          setPhotos((prev) => (prev.length > 0 ? prev : validPhotos));
+        }
+      })
+      .finally(() => {
+        if (!active) return;
+        setIsRestoringPhotos(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [initialDraft]);
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const fileList = event.target.files;
@@ -312,8 +363,10 @@ export function FarmerDashboard() {
                 </button>
               )}
             </div>
-            <p className="mt-2 text-[11px] text-muted">
-              PNG or JPEG only, up to {MAX_IMAGES} photos (max 10 MB each).
+            <p className="mt-2 text-[11px] text-muted" suppressHydrationWarning>
+              {isRestoringPhotos
+                ? "Restoring attached photos..."
+                : `PNG or JPEG only, up to ${MAX_IMAGES} photos (max 10 MB each).`}
             </p>
           </div>
 
