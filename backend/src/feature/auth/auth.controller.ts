@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import type { Request, Response } from "express";
+import { OAuth2Client } from "google-auth-library";
 import { Op } from "sequelize";
 import { PhoneOtp } from "./phoneOtp.model.js";
 import { User, type UserRole } from "./user.model.js";
@@ -16,6 +17,12 @@ const GMAIL_REGEX = /^[^\s@]+@gmail\.com$/i;
 const NEPAL_PHONE_REGEX = /^\+977-?\d{10}$/;
 const OTP_TTL_MS = 10 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
+
+const googleOAuthClient = new OAuth2Client(
+  env.GOOGLE_CLIENT_ID,
+  env.GOOGLE_CLIENT_SECRET,
+  "postmessage"
+);
 
 function serializeUser(user: User) {
   return {
@@ -427,6 +434,135 @@ export async function changePasswordController(
     res.status(200).json({ message: "Password updated successfully." });
   } catch (error) {
     console.error("Change password error:", error);
+    res.status(500).json({ message: "Internal server error." });
+  }
+}
+
+export async function googleAuthController(
+  req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const body = req.body as
+      | { code?: unknown; role?: unknown }
+      | undefined;
+
+    const code = typeof body?.code === "string" ? body.code.trim() : "";
+    const requestedRole =
+      typeof body?.role === "string" ? body.role.trim().toUpperCase() : "";
+
+    if (!code) {
+      res.status(400).json({ message: "Google authorization code is required." });
+      return;
+    }
+
+    let idToken: string | null | undefined;
+    try {
+      const { tokens } = await googleOAuthClient.getToken({
+        code,
+        redirect_uri: "postmessage",
+      });
+      idToken = tokens.id_token;
+    } catch (oauthError) {
+      console.error("Google code exchange error:", oauthError);
+      res.status(401).json({
+        message: "Google sign-in failed or expired. Please try again.",
+      });
+      return;
+    }
+
+    if (!idToken) {
+      res.status(401).json({
+        message: "Google did not return an identity token. Please try again.",
+      });
+      return;
+    }
+
+    let payload;
+    try {
+      const ticket = await googleOAuthClient.verifyIdToken({
+        idToken,
+        audience: env.GOOGLE_CLIENT_ID,
+      });
+      payload = ticket.getPayload();
+    } catch (verifyError) {
+      console.error("Google ID token verification error:", verifyError);
+      res.status(401).json({
+        message: "Could not verify your Google account. Please try again.",
+      });
+      return;
+    }
+
+    const email = payload?.email?.trim().toLowerCase() ?? "";
+    if (!email || !payload?.email_verified) {
+      res.status(401).json({
+        message: "A verified Google email address is required.",
+      });
+      return;
+    }
+    if (!GMAIL_REGEX.test(email)) {
+      res.status(400).json({
+        message: "Only @gmail.com email addresses are allowed.",
+      });
+      return;
+    }
+
+    const avatarUrl =
+      typeof payload.picture === "string" && payload.picture.trim()
+        ? payload.picture.trim()
+        : null;
+
+    let user = await User.findOne({ where: { email } });
+    let isNewUser = false;
+
+    if (user) {
+      if (!user.isActive) {
+        res.status(403).json({ message: "This account has been deactivated." });
+        return;
+      }
+      if (!user.avatarUrl && avatarUrl) {
+        await user.update({ avatarUrl });
+      }
+    } else {
+      if (requestedRole === "ADMIN") {
+        res.status(403).json({
+          message: "ADMIN accounts cannot be registered publicly.",
+        });
+        return;
+      }
+
+      const role: UserRole =
+        requestedRole === "TECHNICIAN" ? "TECHNICIAN" : "FARMER";
+      const displayName =
+        typeof payload.name === "string" && payload.name.trim()
+          ? payload.name.trim().slice(0, 150)
+          : email.split("@")[0] ?? "AgriFarm User";
+
+      user = await User.create({
+        name: displayName,
+        email,
+        passwordHash: null,
+        phone: null,
+        avatarUrl,
+        role,
+        isActive: true,
+      });
+      isNewUser = true;
+    }
+
+    const token = signSessionToken({
+      sub: user.id,
+      role: user.role,
+      email: user.email,
+    });
+    setSessionCookie(res, token);
+
+    res.status(isNewUser ? 201 : 200).json({
+      user: serializeUser(user),
+      isNewUser,
+    });
+  } catch (error) {
+    console.error("Google auth error:", error);
     res.status(500).json({ message: "Internal server error." });
   }
 }

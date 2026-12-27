@@ -24,12 +24,20 @@ The system SHALL store all users (`FARMER`, `TECHNICIAN`, `ADMIN`) in a single `
 - **WHEN** a client sends role `ADMIN` during registration or onboarding
 - **THEN** the system rejects the request and preserves least-privilege authorization; `ADMIN` accounts are created only via controlled seed or invite processes
 
-### Requirement: Email/Password and Session Cookie Authentication
-The system SHALL authenticate users via email + bcrypt-hashed `password_hash` and issue an HTTP-only signed JWT session cookie. Google OAuth columns/tables (`google_id`, `AuthAccount`) are not part of the active 18-table V1 schema and may be reintroduced via a future migration if enabled. Auth form buttons MUST reset their pending/disabled state on navigation and cleanup, and logout MUST clear cached client-side role state so users can immediately sign in again without manually refreshing the page.
+### Requirement: Email/Password, Google OAuth, and Session Cookie Authentication
+The system SHALL authenticate users via email + bcrypt-hashed `password_hash` or via Google OAuth (`POST /api/v1/auth/google` using Google Identity Services `postmessage` authorization code exchange) and issue an HTTP-only signed JWT session cookie. Google OAuth MUST verify the ID token audience against `GOOGLE_CLIENT_ID`, require `email_verified = true` and a `@gmail.com` email address, block deactivated accounts and `ADMIN` self-registration, create new `users` rows with `password_hash = null` and optional `avatar_url`, backfill missing `avatar_url` on existing accounts, and return `{ user, isNewUser }` (`201` for new users routed to `/onboarding`, `200` for existing users routed to their dashboard). Auth form buttons MUST reset their pending/disabled state on navigation and cleanup, and logout MUST clear cached client-side role state so users can immediately sign in again without manually refreshing the page.
 
 #### Scenario: Login with valid credentials
 - **WHEN** an active user submits a valid `@gmail.com` email and matching password
 - **THEN** the system sets the signed session cookie and returns the serialized user profile without `password_hash`
+
+#### Scenario: Sign in or sign up with verified Google account
+- **WHEN** a user clicks **Continue with Google** on `/login` or `/signup`, completes the Google popup, and sends the authorization code to `POST /api/v1/auth/google`
+- **THEN** the backend exchanges the code, verifies the ID token and `@gmail.com` email, sets the signed HTTP-only session cookie, returns `201` with `isNewUser = true` for a new user (routed to `/onboarding`) or `200` with `isNewUser = false` for an existing user (routed to their role dashboard)
+
+#### Scenario: Cancel Google popup gracefully
+- **WHEN** a user closes the Google sign-in popup or denies access (`popup_closed` / `access_denied`)
+- **THEN** the form re-enables its buttons without showing an error banner
 
 #### Scenario: Sign in again immediately after logout
 - **WHEN** an authenticated user logs out and lands on `/login`

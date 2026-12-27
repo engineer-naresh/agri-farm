@@ -47,9 +47,13 @@ Chat rooms SHALL support `TEXT` and `IMAGE` messages stored in `messages` (`chat
 - **WHEN** a participant clicks a chat image thumbnail or its **View full** / **Open in tab** links
 - **THEN** the image opens in a full-viewport portal lightbox (`document.body`, with **Open in Tab**, **Download**, Escape/backdrop close) or directly in a new browser tab via the authenticated `blob:` URL
 
-#### Scenario: Unread chat message indicators and read tracking
+#### Scenario: Unread chat message indicators and focus-aware read tracking
 - **WHEN** the other participant has sent messages with `messages.read_at IS NULL`
-- **THEN** `GET /api/v1/chat-rooms` returns per-room `unreadCount` and `totalUnreadCount`, showing pulsing `bg-harvest` count badges on the **Chats** sidebar link and unselected room rows; opening/polling the room sets `read_at = NOW()` and dispatches `CHATS_SYNC_EVENT` to clear the badge immediately
+- **THEN** `GET /api/v1/chat-rooms` returns per-room `unreadCount` and `totalUnreadCount`, showing pulsing `bg-harvest` count badges on the **Chats** sidebar links (polled every 10s while visible), room rows (highlighted with amber border and bold preview), and `Open Chat` links in `FarmerBookingsView`, `TechnicianDashboardView`, and `TechnicianRequestDetailView`; chat views require explicit room selection (no auto-select of `rooms[0]`) and pass `?markRead=false` to `GET /api/v1/chat-rooms/:bookingId/messages` while the tab is hidden or unfocused, marking messages read and dispatching `CHATS_SYNC_EVENT` once visible and focused
+
+#### Scenario: Technician request detail streams inside Suspense fallback
+- **WHEN** a technician navigates to `/dashboard/technician/requests/[id]`
+- **THEN** the page resolves route `params` inside a React `<Suspense>` boundary displaying a skeleton fallback before rendering `TechnicianRequestDetailView`
 
 ### Requirement: Rebook Technician from Completed Chat
 When a farmer's consultation chat has a confirmed final payment (`finalPaid = true`), the UI SHALL display a **Rebook Technician** button in the farmer chat header beside the `PAID` badge and on the completed booking card (`status === "COMPLETED" && finalConfirmed`) linking to `/dashboard/farmer/book-technician?technicianId=<id>` so the full booking, advance payment, consultation chat, and final settlement cycle can repeat.

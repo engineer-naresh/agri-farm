@@ -6,8 +6,10 @@ import { useEffect, useState } from "react";
 import {
   ApiError,
   BookingApiItem,
+  CHATS_SYNC_EVENT,
   acceptBookingApi,
   fetchMyBookings,
+  fetchMyChatRooms,
   getAiRequestImageUrl,
   rejectBookingApi,
 } from "@/lib/api";
@@ -31,6 +33,7 @@ export function TechnicianRequestDetailView({
   const [busy, setBusy] = useState(false);
   const [selectedPhotoIdx, setSelectedPhotoIdx] = useState(0);
   const [zoomed, setZoomed] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -51,6 +54,36 @@ export function TechnicianRequestDetailView({
       active = false;
     };
   }, [requestId]);
+
+  const bookingStatus = booking?.status;
+  useEffect(() => {
+    if (bookingStatus !== "CONFIRMED" && bookingStatus !== "IN_PROGRESS") {
+      return;
+    }
+    let active = true;
+    const loadUnread = () => {
+      fetchMyChatRooms()
+        .then((res) => {
+          if (!active) return;
+          const room = res.rooms.find((r) => r.bookingId === requestId);
+          setUnreadChatCount(room?.unreadCount ?? 0);
+        })
+        .catch(() => {});
+    };
+
+    loadUnread();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadUnread();
+      }
+    }, 10000);
+    window.addEventListener(CHATS_SYNC_EVENT, loadUnread);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener(CHATS_SYNC_EVENT, loadUnread);
+    };
+  }, [bookingStatus, requestId]);
 
   async function handleAccept() {
     if (!booking) return;
@@ -336,9 +369,23 @@ export function TechnicianRequestDetailView({
               href={`/dashboard/technician/chat?bookingId=${encodeURIComponent(
                 booking.id
               )}`}
-              className="btn-agri btn-agri-primary flex items-center justify-center px-6 py-3.5 text-sm font-semibold text-white"
+              className="btn-agri btn-agri-primary flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white"
             >
-              Open Chat
+              {unreadChatCount > 0 && (
+                <span aria-hidden="true" className="relative flex h-2 w-2 shrink-0">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                </span>
+              )}
+              <span>Open Chat</span>
+              {unreadChatCount > 0 && (
+                <span
+                  aria-label={`${unreadChatCount} unread ${unreadChatCount === 1 ? "message" : "messages"}`}
+                  className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                >
+                  {unreadChatCount}
+                </span>
+              )}
             </Link>
           )}
         </div>

@@ -5,9 +5,11 @@ import { useEffect, useState } from "react";
 import {
   ApiError,
   BookingApiItem,
+  CHATS_SYNC_EVENT,
   canFarmerPayAdvance,
   canFarmerPayFinal,
   fetchMyBookings,
+  fetchMyChatRooms,
 } from "@/lib/api";
 
 function formatDate(iso: string): string {
@@ -149,6 +151,9 @@ function getStatusMeta(b: BookingApiItem): {
 
 export function FarmerBookingsView() {
   const [bookings, setBookings] = useState<BookingApiItem[]>([]);
+  const [unreadByBookingId, setUnreadByBookingId] = useState<
+    Record<string, number>
+  >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -171,6 +176,37 @@ export function FarmerBookingsView() {
       });
     return () => {
       active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadUnread = () => {
+      fetchMyChatRooms()
+        .then((res) => {
+          if (!active) return;
+          const next: Record<string, number> = {};
+          for (const room of res.rooms) {
+            if ((room.unreadCount ?? 0) > 0) {
+              next[room.bookingId] = room.unreadCount ?? 0;
+            }
+          }
+          setUnreadByBookingId(next);
+        })
+        .catch(() => {});
+    };
+
+    loadUnread();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadUnread();
+      }
+    }, 10000);
+    window.addEventListener(CHATS_SYNC_EVENT, loadUnread);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener(CHATS_SYNC_EVENT, loadUnread);
     };
   }, []);
 
@@ -313,16 +349,33 @@ export function FarmerBookingsView() {
                   )}
 
                   {(booking.status === "CONFIRMED" ||
-                    booking.status === "IN_PROGRESS") && (
-                    <Link
-                      href={`/dashboard/farmer/chats?bookingId=${encodeURIComponent(
-                        booking.id
-                      )}`}
-                      className="btn-agri btn-agri-primary px-6 py-2.5 text-xs font-semibold text-white"
-                    >
-                      Open Chat
-                    </Link>
-                  )}
+                    booking.status === "IN_PROGRESS") && (() => {
+                    const unreadCount = unreadByBookingId[booking.id] ?? 0;
+                    return (
+                      <Link
+                        href={`/dashboard/farmer/chats?bookingId=${encodeURIComponent(
+                          booking.id
+                        )}`}
+                        className="btn-agri btn-agri-primary inline-flex items-center gap-1.5 px-6 py-2.5 text-xs font-semibold text-white"
+                      >
+                        {unreadCount > 0 && (
+                          <span aria-hidden="true" className="relative flex h-2 w-2 shrink-0">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                          </span>
+                        )}
+                        <span>Open Chat</span>
+                        {unreadCount > 0 && (
+                          <span
+                            aria-label={`${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"}`}
+                            className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                          >
+                            {unreadCount}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })()}
 
                   {canPayFinal && (
                     <Link

@@ -53,6 +53,16 @@ export async function loginRequest(
   return data.user;
 }
 
+export async function googleAuthRequest(payload: {
+  code: string;
+  role?: "FARMER" | "TECHNICIAN";
+}): Promise<{ user: ApiUser; isNewUser: boolean }> {
+  return apiFetch<{ user: ApiUser; isNewUser: boolean }>("/api/v1/auth/google", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function registerRequest(payload: {
   email: string;
   password: string;
@@ -773,14 +783,18 @@ export function fetchMyChatRooms(): Promise<{
   return apiFetch("/api/v1/chat-rooms");
 }
 
-export function fetchBookingMessages(bookingId: string): Promise<{
+export function fetchBookingMessages(
+  bookingId: string,
+  options?: { markRead?: boolean }
+): Promise<{
   roomId: string;
   bookingId: string;
   finalPaid: boolean;
   markedReadCount?: number;
   messages: ChatMessageApiItem[];
 }> {
-  return apiFetch(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages`);
+  const qs = options?.markRead === false ? "?markRead=false" : "";
+  return apiFetch(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages${qs}`);
 }
 
 export function sendBookingMessage(

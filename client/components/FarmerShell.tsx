@@ -149,11 +149,17 @@ export function FarmerShell({
       loadChats();
     };
     loadAll();
+    const chatsTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadChats();
+      }
+    }, 10000);
     window.addEventListener(NOTIFICATIONS_SYNC_EVENT, loadAll);
     window.addEventListener(ADMIN_DATA_UPDATED_EVENT, loadPayments);
     window.addEventListener(CHATS_SYNC_EVENT, loadChats);
     return () => {
       active = false;
+      window.clearInterval(chatsTimer);
       window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, loadAll);
       window.removeEventListener(ADMIN_DATA_UPDATED_EVENT, loadPayments);
       window.removeEventListener(CHATS_SYNC_EVENT, loadChats);
@@ -221,7 +227,7 @@ export function FarmerShell({
               {showBadge && (
                 <span
                   aria-label={badgeLabel}
-                  className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
                     active
                       ? "bg-white/25 text-white"
                       : "bg-harvest text-white shadow-xs"
@@ -256,14 +262,14 @@ export function FarmerShell({
     <div className="agri-contour-bg min-h-screen px-4 py-6 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-6xl">
         {/* Outer App Frame matching wireframe */}
-        <div className="agri-card rounded-[2rem] p-4 sm:p-6">
+        <div className="agri-card rounded-4xl p-4 sm:p-6">
           {/* Top Bar: AgriFarm Logo + Mobile Drawer Toggle */}
           <div className="mb-6 flex items-center justify-between border-b border-border pb-4">
             <Link
               href="/"
               className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-linear-to-br from-accent to-primary text-white shadow-sm">
                 <svg
                   aria-hidden="true"
                   className="h-5 w-5"
@@ -325,7 +331,7 @@ export function FarmerShell({
 
           {/* Body: Left Sidebar + Right Main Content */}
           <div className="grid gap-6 lg:grid-cols-[235px_1fr] lg:gap-8">
-            <aside className="hidden min-h-[540px] rounded-3xl border border-border bg-surface-solid/65 p-4 lg:block">
+            <aside className="hidden min-h-135 rounded-3xl border border-border bg-surface-solid/65 p-4 lg:block">
               {sidebarContent}
             </aside>
 

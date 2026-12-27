@@ -43,6 +43,8 @@ export const env = Object.freeze({
   SEED_ADMIN_NAME: optionalEnv("SEED_ADMIN_NAME"),
   SEED_ADMIN_EMAIL: optionalEnv("SEED_ADMIN_EMAIL"),
   SEED_ADMIN_PASSWORD: optionalEnv("SEED_ADMIN_PASSWORD"),
+  GOOGLE_CLIENT_ID: requireEnv("GOOGLE_CLIENT_ID"),
+  GOOGLE_CLIENT_SECRET: requireEnv("GOOGLE_CLIENT_SECRET")
 });
 
 export type Env = typeof env;

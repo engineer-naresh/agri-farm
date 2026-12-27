@@ -6,11 +6,13 @@ import { useEffect, useState } from "react";
 import {
   ApiError,
   BookingApiItem,
+  CHATS_SYNC_EVENT,
   IncomingConfirmedPaymentApiItem,
   TechnicianPayoutApiItem,
   confirmTechnicianPayoutApi,
   disputeTechnicianPayoutApi,
   fetchMyBookings,
+  fetchMyChatRooms,
   fetchTechnicianPayouts,
   getPaymentScreenshotUrl,
   getPayoutScreenshotUrl,
@@ -55,6 +57,9 @@ export function TechnicianDashboardView({
   const [payouts, setPayouts] = useState<TechnicianPayoutApiItem[]>([]);
   const [confirmedNetEarnings, setConfirmedNetEarnings] = useState(0);
   const [pendingPayoutCount, setPendingPayoutCount] = useState(0);
+  const [unreadByBookingId, setUnreadByBookingId] = useState<
+    Record<string, number>
+  >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -94,6 +99,37 @@ export function TechnicianDashboardView({
       });
     return () => {
       active = false;
+    };
+  }, [reloadKey]);
+
+  useEffect(() => {
+    let active = true;
+    const loadUnread = () => {
+      fetchMyChatRooms()
+        .then((res) => {
+          if (!active) return;
+          const next: Record<string, number> = {};
+          for (const room of res.rooms) {
+            if ((room.unreadCount ?? 0) > 0) {
+              next[room.bookingId] = room.unreadCount ?? 0;
+            }
+          }
+          setUnreadByBookingId(next);
+        })
+        .catch(() => {});
+    };
+
+    loadUnread();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadUnread();
+      }
+    }, 10000);
+    window.addEventListener(CHATS_SYNC_EVENT, loadUnread);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener(CHATS_SYNC_EVENT, loadUnread);
     };
   }, [reloadKey]);
 
@@ -447,6 +483,7 @@ export function TechnicianDashboardView({
                     const pill = getStatusPill(row.status);
                     const canChat =
                       row.status === "CONFIRMED" || row.status === "IN_PROGRESS";
+                    const unreadCount = unreadByBookingId[row.id] ?? 0;
 
                     return (
                       <tr key={row.id} className="hover:bg-surface-tint/35">
@@ -481,9 +518,23 @@ export function TechnicianDashboardView({
                           {canChat ? (
                             <Link
                               href={`/dashboard/technician/chat?bookingId=${encodeURIComponent(row.id)}`}
-                              className="btn-agri btn-agri-primary inline-flex px-4 py-1.5 text-xs font-semibold text-white"
+                              className="btn-agri btn-agri-primary inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white"
                             >
-                              Open Chat
+                              {unreadCount > 0 && (
+                                <span aria-hidden="true" className="relative flex h-2 w-2 shrink-0">
+                                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                                  <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                                </span>
+                              )}
+                              <span>Open Chat</span>
+                              {unreadCount > 0 && (
+                                <span
+                                  aria-label={`${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"}`}
+                                  className="inline-flex min-w-[18px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                                >
+                                  {unreadCount}
+                                </span>
+                              )}
                             </Link>
                           ) : (
                             <Link

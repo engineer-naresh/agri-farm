@@ -6,8 +6,13 @@ import { FormEvent, useEffect, useState } from "react";
 import {
   getDashboardPathForRole,
   saveAuthSession,
+  savePendingSignup,
 } from "@/lib/auth";
-import { ApiError, loginRequest } from "@/lib/api";
+import { ApiError, googleAuthRequest, loginRequest } from "@/lib/api";
+import {
+  GoogleAuthCancelledError,
+  requestGoogleAuthCode,
+} from "@/lib/google-auth";
 
 const GMAIL_REGEX = /^[^\s@]+@gmail\.com$/i;
 
@@ -19,10 +24,12 @@ export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
 
   useEffect(() => {
     return () => {
       setIsSubmitting(false);
+      setIsGoogleSubmitting(false);
     };
   }, []);
 
@@ -63,11 +70,44 @@ export function LoginForm() {
     }
   }
 
-  function handleGoogleLogin() {
+  async function handleGoogleLogin() {
+    if (isGoogleSubmitting || isSubmitting) return;
     setError(null);
-    setInfoMessage(
-      "Google OAuth (@gmail.com required) will connect here once POST /api/v1/auth/google is live."
-    );
+    setInfoMessage(null);
+    setIsGoogleSubmitting(true);
+
+    try {
+      const code = await requestGoogleAuthCode();
+      const { user, isNewUser } = await googleAuthRequest({ code });
+      saveAuthSession({ email: user.email, role: user.role });
+
+      if (isNewUser) {
+        savePendingSignup({
+          email: user.email,
+          phone: user.phone ?? "",
+          role: user.role === "TECHNICIAN" ? "TECHNICIAN" : "FARMER",
+          sentAt: new Date().toISOString(),
+        });
+        setIsGoogleSubmitting(false);
+        router.push("/onboarding");
+        return;
+      }
+
+      setIsGoogleSubmitting(false);
+      router.push(getDashboardPathForRole(user.role));
+    } catch (err) {
+      setIsGoogleSubmitting(false);
+      if (err instanceof GoogleAuthCancelledError) {
+        return;
+      }
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError("Could not sign in with Google. Please try again.");
+      }
+    }
   }
 
   function handleForgotPassword() {
@@ -201,7 +241,8 @@ export function LoginForm() {
       <button
         type="button"
         onClick={handleGoogleLogin}
-        className="btn-agri btn-agri-outline mt-3.5 flex w-full items-center justify-center gap-2.5 border border-border bg-surface-solid px-6 py-3 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        disabled={isGoogleSubmitting || isSubmitting}
+        className="btn-agri btn-agri-outline mt-3.5 flex w-full items-center justify-center gap-2.5 border border-border bg-surface-solid px-6 py-3 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint/60 disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24">
           <path
@@ -221,7 +262,9 @@ export function LoginForm() {
             d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53Z"
           />
         </svg>
-        <span>Continue with Google</span>
+        <span>
+          {isGoogleSubmitting ? "Connecting to Google..." : "Continue with Google"}
+        </span>
       </button>
 
       {/* New user? Sign Up */}

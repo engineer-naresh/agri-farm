@@ -1054,17 +1054,20 @@ export async function getBookingMessages(
       return;
     }
 
-    const markedRows = await sequelize.query<{ id: string }>(
-      `
-      UPDATE messages
-      SET read_at = NOW()
-      WHERE chat_room_id = :roomId
-        AND sender_id <> :userId
-        AND read_at IS NULL
-      RETURNING id
-      `,
-      { replacements: { roomId: room.room_id, userId }, type: QueryTypes.SELECT }
-    );
+    const shouldMarkRead = req.query.markRead !== "false";
+    const markedRows = shouldMarkRead
+      ? await sequelize.query<{ id: string }>(
+          `
+          UPDATE messages
+          SET read_at = NOW()
+          WHERE chat_room_id = :roomId
+            AND sender_id <> :userId
+            AND read_at IS NULL
+          RETURNING id
+          `,
+          { replacements: { roomId: room.room_id, userId }, type: QueryTypes.SELECT }
+        )
+      : [];
 
     const messages = await sequelize.query<{
       id: string;

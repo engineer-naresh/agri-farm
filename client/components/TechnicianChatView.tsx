@@ -30,6 +30,7 @@ export function TechnicianChatView() {
   const searchParams = useSearchParams();
   const bookingIdParam = searchParams.get("bookingId");
   const bottomRef = useRef<HTMLDivElement>(null);
+  const lastTotalUnreadRef = useRef<number | null>(null);
 
   const [rooms, setRooms] = useState<ChatRoomApiItem[]>([]);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(
@@ -43,8 +44,7 @@ export function TechnicianChatView() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  const activeBookingId =
-    selectedBookingId ?? bookingIdParam ?? rooms[0]?.bookingId ?? null;
+  const activeBookingId = selectedBookingId ?? bookingIdParam ?? null;
   const activeRoom = rooms.find((r) => r.bookingId === activeBookingId) ?? null;
 
   useEffect(() => {
@@ -56,6 +56,16 @@ export function TechnicianChatView() {
           setRooms(res.rooms);
           setError(null);
           setLoadingRooms(false);
+          const nextTotal =
+            res.totalUnreadCount ??
+            res.rooms.reduce((sum, r) => sum + (r.unreadCount ?? 0), 0);
+          if (
+            lastTotalUnreadRef.current !== null &&
+            lastTotalUnreadRef.current !== nextTotal
+          ) {
+            notifyChatsUpdated();
+          }
+          lastTotalUnreadRef.current = nextTotal;
         })
         .catch((err: unknown) => {
           if (!active) return;
@@ -81,7 +91,9 @@ export function TechnicianChatView() {
     let active = true;
 
     const loadMessages = () => {
-      fetchBookingMessages(activeBookingId)
+      const canMarkRead =
+        document.visibilityState === "visible" && document.hasFocus();
+      fetchBookingMessages(activeBookingId, { markRead: canMarkRead })
         .then((res) => {
           if (!active) return;
           setMessages(res.messages);
@@ -108,9 +120,13 @@ export function TechnicianChatView() {
 
     loadMessages();
     const timer = window.setInterval(loadMessages, 2500);
+    window.addEventListener("focus", loadMessages);
+    document.addEventListener("visibilitychange", loadMessages);
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener("focus", loadMessages);
+      document.removeEventListener("visibilitychange", loadMessages);
     };
   }, [activeBookingId]);
 
@@ -249,6 +265,7 @@ export function TechnicianChatView() {
         <div className="space-y-2">
           {rooms.map((room) => {
             const isSelected = room.bookingId === activeBookingId;
+            const hasUnread = (room.unreadCount ?? 0) > 0;
             return (
               <button
                 key={room.roomId}
@@ -263,7 +280,9 @@ export function TechnicianChatView() {
                 className={`w-full rounded-2xl border p-3 text-left transition-all cursor-pointer active:scale-[0.98] ${
                   isSelected
                     ? "border-primary bg-surface-tint shadow-xs"
-                    : "border-border bg-surface-solid/80 hover:border-accent/60"
+                    : hasUnread
+                      ? "border-harvest/60 bg-amber-50/50 hover:border-harvest"
+                      : "border-border bg-surface-solid/80 hover:border-accent/60"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -276,7 +295,7 @@ export function TechnicianChatView() {
                         Paid
                       </span>
                     )}
-                    {!isSelected && (room.unreadCount ?? 0) > 0 && (
+                    {hasUnread && (
                       <span className="inline-flex items-center gap-1.5">
                         <span aria-hidden="true" className="relative flex h-2 w-2">
                           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
@@ -292,7 +311,11 @@ export function TechnicianChatView() {
                     )}
                   </div>
                 </div>
-                <p className="mt-0.5 truncate text-xs text-muted">
+                <p
+                  className={`mt-0.5 truncate text-xs ${
+                    hasUnread ? "font-semibold text-foreground" : "text-muted"
+                  }`}
+                >
                   {room.lastMessage ?? "Open conversation"}
                 </p>
               </button>
@@ -301,7 +324,7 @@ export function TechnicianChatView() {
         </div>
       </aside>
 
-      {activeRoom && (
+      {activeRoom ? (
         <div className="space-y-4">
           <section className="flex min-h-[430px] flex-col overflow-hidden rounded-3xl border border-border bg-surface-solid/95 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-tint/45 px-5 py-3.5">
@@ -441,6 +464,15 @@ export function TechnicianChatView() {
             </div>
           </section>
         </div>
+      ) : (
+        <section className="flex min-h-[430px] flex-col items-center justify-center rounded-3xl border border-dashed border-border bg-surface-solid/85 p-10 text-center">
+          <h2 className="text-lg font-bold text-foreground">
+            Select a consultation
+          </h2>
+          <p className="mt-1.5 max-w-sm text-sm text-muted">
+            Choose a conversation from the Consultations list to read messages and reply.
+          </p>
+        </section>
       )}
     </div>
   );
