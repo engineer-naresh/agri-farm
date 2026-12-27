@@ -179,7 +179,7 @@ export function AdminRecordsView() {
       await confirmAdminPaymentApi(payment.id);
       setFeedback(
         payment.paymentType === "FINAL"
-          ? `Confirmed Rs ${payment.amount} final payment. Chat is now locked. Transfer Rs ${payment.technicianPayoutAmount} to ${payment.technicianName} (admin keeps Rs ${payment.adminCommissionAmount}).`
+          ? `Confirmed Rs ${payment.amount} final payment. Transfer Rs ${payment.technicianPayoutAmount} to ${payment.technicianName} (admin keeps Rs ${payment.adminCommissionAmount}).`
           : `Confirmed Rs ${payment.amount} advance payment. Next: transfer Rs ${payment.technicianPayoutAmount} to ${payment.technicianName} so they can confirm and unlock chat.`
       );
       setReloadKey((k) => k + 1);

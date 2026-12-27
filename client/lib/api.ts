@@ -603,6 +603,7 @@ export interface ChatRoomApiItem {
   farmerNote: string;
   lastMessage: string | null;
   lastMessageAt: string | null;
+  unreadCount?: number;
 }
 
 export interface ChatMessageApiItem {
@@ -654,23 +655,50 @@ export function getAiRequestImageUrl(
   return `${API_BASE_URL}/api/v1/ai/requests/${encodeURIComponent(requestId)}/images/${encodeURIComponent(imageId)}`;
 }
 
+export function canFarmerPayAdvance(b: BookingApiItem): boolean {
+  return (
+    b.status === "ACCEPTED_AWAITING_ADVANCE" &&
+    b.advancePaymentStatus !== "AWAITING_ADMIN_REVIEW" &&
+    b.advancePaymentStatus !== "ADMIN_CONFIRMED" &&
+    b.advancePaymentStatus !== "SUCCESS"
+  );
+}
+
+export function canFarmerPayFinal(b: BookingApiItem): boolean {
+  return (
+    b.status === "COMPLETED" &&
+    !b.finalConfirmed &&
+    b.finalPaymentStatus !== "AWAITING_ADMIN_REVIEW"
+  );
+}
+
+export function countFarmerActionablePayments(bookings: BookingApiItem[]): number {
+  return bookings.filter((b) => canFarmerPayAdvance(b) || canFarmerPayFinal(b)).length;
+}
+
 export function fetchMyBookings(): Promise<{ bookings: BookingApiItem[] }> {
   return apiFetch("/api/v1/bookings/my");
 }
 
-export function acceptBookingApi(id: string): Promise<{ id: string; status: string }> {
-  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/accept`, {
-    method: "PATCH",
-  });
+export async function acceptBookingApi(id: string): Promise<{ id: string; status: string }> {
+  const res = await apiFetch<{ id: string; status: string }>(
+    `/api/v1/bookings/${encodeURIComponent(id)}/accept`,
+    { method: "PATCH" }
+  );
+  notifyAdminDataUpdated();
+  return res;
 }
 
-export function rejectBookingApi(id: string): Promise<{ id: string; status: string }> {
-  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/reject`, {
-    method: "PATCH",
-  });
+export async function rejectBookingApi(id: string): Promise<{ id: string; status: string }> {
+  const res = await apiFetch<{ id: string; status: string }>(
+    `/api/v1/bookings/${encodeURIComponent(id)}/reject`,
+    { method: "PATCH" }
+  );
+  notifyAdminDataUpdated();
+  return res;
 }
 
-export function submitBookingPaymentApi(
+export async function submitBookingPaymentApi(
   id: string,
   payload: {
     paymentType: "ADVANCE" | "FINAL";
@@ -690,20 +718,37 @@ export function submitBookingPaymentApi(
   technicianPayoutAmount: number;
   status: string;
 }> {
-  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/payments`, {
+  const res = await apiFetch<{
+    id: string;
+    bookingId: string;
+    paymentType: string;
+    provider: string;
+    amount: number;
+    commissionPercentSnapshot: number;
+    adminCommissionAmount: number;
+    technicianPayoutAmount: number;
+    status: string;
+  }>(`/api/v1/bookings/${encodeURIComponent(id)}/payments`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
+  notifyAdminDataUpdated();
+  return res;
 }
 
-export function completeBookingApi(
+export async function completeBookingApi(
   id: string,
   outcomeNote: string
 ): Promise<{ id: string; status: string }> {
-  return apiFetch(`/api/v1/bookings/${encodeURIComponent(id)}/complete`, {
-    method: "PATCH",
-    body: JSON.stringify({ outcomeNote }),
-  });
+  const res = await apiFetch<{ id: string; status: string }>(
+    `/api/v1/bookings/${encodeURIComponent(id)}/complete`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ outcomeNote }),
+    }
+  );
+  notifyAdminDataUpdated();
+  return res;
 }
 
 export function getChatMessageImageUrl(
@@ -713,7 +758,18 @@ export function getChatMessageImageUrl(
   return `${API_BASE_URL}/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages/${encodeURIComponent(messageId)}/image`;
 }
 
-export function fetchMyChatRooms(): Promise<{ rooms: ChatRoomApiItem[] }> {
+export const CHATS_SYNC_EVENT = "agrifarm:chats-sync";
+
+export function notifyChatsUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(CHATS_SYNC_EVENT));
+  }
+}
+
+export function fetchMyChatRooms(): Promise<{
+  totalUnreadCount?: number;
+  rooms: ChatRoomApiItem[];
+}> {
   return apiFetch("/api/v1/chat-rooms");
 }
 
@@ -721,6 +777,7 @@ export function fetchBookingMessages(bookingId: string): Promise<{
   roomId: string;
   bookingId: string;
   finalPaid: boolean;
+  markedReadCount?: number;
   messages: ChatMessageApiItem[];
 }> {
   return apiFetch(`/api/v1/chat-rooms/${encodeURIComponent(bookingId)}/messages`);

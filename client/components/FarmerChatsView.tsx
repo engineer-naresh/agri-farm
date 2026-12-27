@@ -15,6 +15,7 @@ import {
   ChatRoomApiItem,
   fetchBookingMessages,
   fetchMyChatRooms,
+  notifyChatsUpdated,
   sendBookingMessage,
 } from "@/lib/api";
 
@@ -41,7 +42,6 @@ export function FarmerChatsView() {
   const activeBookingId =
     selectedBookingId ?? bookingIdParam ?? rooms[0]?.bookingId ?? null;
   const activeRoom = rooms.find((r) => r.bookingId === activeBookingId) ?? null;
-  const isChatDisabled = Boolean(activeRoom?.finalPaid);
 
   // Load & poll rooms every 4s
   useEffect(() => {
@@ -83,13 +83,21 @@ export function FarmerChatsView() {
         .then((res) => {
           if (!active) return;
           setMessages(res.messages);
+          const markedRead = (res.markedReadCount ?? 0) > 0;
           setRooms((prev) =>
             prev.map((r) =>
               r.bookingId === activeBookingId
-                ? { ...r, finalPaid: Boolean(res.finalPaid) }
+                ? {
+                    ...r,
+                    finalPaid: Boolean(res.finalPaid),
+                    ...(markedRead ? { unreadCount: 0 } : {}),
+                  }
                 : r
             )
           );
+          if (markedRead) {
+            notifyChatsUpdated();
+          }
         })
         .catch(() => {
           // Keep current view on transient poll error
@@ -115,7 +123,7 @@ export function FarmerChatsView() {
     content: string;
     images: PendingChatImage[];
   }): Promise<ChatSendResult> {
-    if (!activeBookingId || isChatDisabled) {
+    if (!activeBookingId) {
       return { ok: false, remainingImages: images };
     }
     setError(null);
@@ -142,13 +150,6 @@ export function FarmerChatsView() {
           });
           setMessages((prev) => [...prev, res.message]);
         } catch (err) {
-          if (err instanceof ApiError && err.status === 403) {
-            setRooms((prev) =>
-              prev.map((r) =>
-                r.bookingId === activeBookingId ? { ...r, finalPaid: true } : r
-              )
-            );
-          }
           setError(
             err instanceof ApiError ? err.message : "Failed to send image."
           );
@@ -158,13 +159,6 @@ export function FarmerChatsView() {
 
       return { ok: true, remainingImages: [] };
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        setRooms((prev) =>
-          prev.map((r) =>
-            r.bookingId === activeBookingId ? { ...r, finalPaid: true } : r
-          )
-        );
-      }
       setError(
         err instanceof ApiError ? err.message : "Failed to send message."
       );
@@ -239,11 +233,27 @@ export function FarmerChatsView() {
                   <p className="truncate text-sm font-bold text-foreground">
                     {room.technicianName}
                   </p>
-                  {room.finalPaid && (
-                    <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                      Closed
-                    </span>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {room.finalPaid && (
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        Paid
+                      </span>
+                    )}
+                    {!isSelected && (room.unreadCount ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span aria-hidden="true" className="relative flex h-2 w-2">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                        </span>
+                        <span
+                          aria-label={`${room.unreadCount} unread messages`}
+                          className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                        >
+                          {room.unreadCount}
+                        </span>
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <p className="mt-0.5 truncate text-xs text-muted">
                   {room.lastMessage ?? "Open conversation"}
@@ -266,17 +276,30 @@ export function FarmerChatsView() {
                 Synced live with Supabase Postgres
               </p>
             </div>
-            <span
-              className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${
-                isChatDisabled
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                  : "border-primary/30 bg-surface-tint text-primary"
-              }`}
-            >
-              {isChatDisabled
-                ? "PAID · CHAT CLOSED"
-                : activeRoom.bookingStatus.replaceAll("_", " ")}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {activeRoom.finalPaid && (
+                <Link
+                  href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
+                    activeRoom.technicianId
+                  )}`}
+                  aria-label={`Rebook ${activeRoom.technicianName}`}
+                  className="btn-agri btn-agri-primary inline-flex items-center px-4 py-1.5 text-xs font-semibold text-white"
+                >
+                  Rebook Technician
+                </Link>
+              )}
+              <span
+                className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${
+                  activeRoom.finalPaid
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                    : "border-primary/30 bg-surface-tint text-primary"
+                }`}
+              >
+                {activeRoom.finalPaid
+                  ? "PAID"
+                  : activeRoom.bookingStatus.replaceAll("_", " ")}
+              </span>
+            </div>
           </div>
 
           {activeRoom.farmerNote && (
@@ -341,18 +364,7 @@ export function FarmerChatsView() {
 
           <ChatComposer
             key={activeBookingId ?? "empty"}
-            disabled={isChatDisabled}
-            disabledAction={
-              <Link
-                href={`/dashboard/farmer/book-technician?technicianId=${encodeURIComponent(
-                  activeRoom.technicianId
-                )}`}
-                aria-label={`Rebook ${activeRoom.technicianName}`}
-                className="btn-agri btn-agri-primary inline-flex items-center px-5 py-2 text-xs font-semibold text-white"
-              >
-                Rebook Technician
-              </Link>
-            }
+            disabled={false}
             sending={sending}
             placeholder="Type your message..."
             ariaLabel="Chat message"

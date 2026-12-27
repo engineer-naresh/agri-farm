@@ -16,6 +16,7 @@ import {
   completeBookingApi,
   fetchBookingMessages,
   fetchMyChatRooms,
+  notifyChatsUpdated,
   sendBookingMessage,
 } from "@/lib/api";
 
@@ -45,8 +46,6 @@ export function TechnicianChatView() {
   const activeBookingId =
     selectedBookingId ?? bookingIdParam ?? rooms[0]?.bookingId ?? null;
   const activeRoom = rooms.find((r) => r.bookingId === activeBookingId) ?? null;
-  // Note: finalPaid from backend reflects FINAL ADMIN_CONFIRMED (or legacy SUCCESS)
-  const isChatDisabled = Boolean(activeRoom?.finalPaid);
 
   useEffect(() => {
     let active = true;
@@ -86,13 +85,21 @@ export function TechnicianChatView() {
         .then((res) => {
           if (!active) return;
           setMessages(res.messages);
+          const markedRead = (res.markedReadCount ?? 0) > 0;
           setRooms((prev) =>
             prev.map((r) =>
               r.bookingId === activeBookingId
-                ? { ...r, finalPaid: Boolean(res.finalPaid) }
+                ? {
+                    ...r,
+                    finalPaid: Boolean(res.finalPaid),
+                    ...(markedRead ? { unreadCount: 0 } : {}),
+                  }
                 : r
             )
           );
+          if (markedRead) {
+            notifyChatsUpdated();
+          }
         })
         .catch(() => {
           // Ignore transient poll failure
@@ -118,7 +125,7 @@ export function TechnicianChatView() {
     content: string;
     images: PendingChatImage[];
   }): Promise<ChatSendResult> {
-    if (!activeBookingId || isChatDisabled) {
+    if (!activeBookingId) {
       return { ok: false, remainingImages: images };
     }
     setChatError(null);
@@ -145,13 +152,6 @@ export function TechnicianChatView() {
           });
           setMessages((prev) => [...prev, res.message]);
         } catch (err) {
-          if (err instanceof ApiError && err.status === 403) {
-            setRooms((prev) =>
-              prev.map((r) =>
-                r.bookingId === activeBookingId ? { ...r, finalPaid: true } : r
-              )
-            );
-          }
           setChatError(
             err instanceof ApiError ? err.message : "Failed to send image."
           );
@@ -161,13 +161,6 @@ export function TechnicianChatView() {
 
       return { ok: true, remainingImages: [] };
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        setRooms((prev) =>
-          prev.map((r) =>
-            r.bookingId === activeBookingId ? { ...r, finalPaid: true } : r
-          )
-        );
-      }
       setChatError(
         err instanceof ApiError ? err.message : "Failed to send message."
       );
@@ -277,11 +270,27 @@ export function TechnicianChatView() {
                   <p className="truncate text-sm font-bold text-foreground">
                     {room.farmerName}
                   </p>
-                  {room.finalPaid && (
-                    <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                      Closed
-                    </span>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {room.finalPaid && (
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        Paid
+                      </span>
+                    )}
+                    {!isSelected && (room.unreadCount ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span aria-hidden="true" className="relative flex h-2 w-2">
+                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                        </span>
+                        <span
+                          aria-label={`${room.unreadCount} unread messages`}
+                          className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-harvest px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                        >
+                          {room.unreadCount}
+                        </span>
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <p className="mt-0.5 truncate text-xs text-muted">
                   {room.lastMessage ?? "Open conversation"}
@@ -306,13 +315,13 @@ export function TechnicianChatView() {
               </div>
               <span
                 className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${
-                  isChatDisabled
+                  activeRoom.finalPaid
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800"
                     : "border-primary/30 bg-surface-tint text-primary"
                 }`}
               >
-                {isChatDisabled
-                  ? "PAID · CHAT CLOSED"
+                {activeRoom.finalPaid
+                  ? "PAID"
                   : activeRoom.bookingStatus.replaceAll("_", " ")}
               </span>
             </div>
@@ -379,7 +388,7 @@ export function TechnicianChatView() {
 
             <ChatComposer
               key={activeBookingId ?? "empty"}
-              disabled={isChatDisabled}
+              disabled={false}
               sending={sending}
               placeholder="Write advice or reply..."
               ariaLabel="Technician chat message"

@@ -3,9 +3,14 @@
 import Link from "next/link";
 import { ReactNode, useEffect, useState } from "react";
 import {
+  ADMIN_DATA_UPDATED_EVENT,
+  CHATS_SYNC_EVENT,
   NOTIFICATIONS_SYNC_EVENT,
   TECH_PROFILE_UPDATED_EVENT,
+  fetchMyBookings,
+  fetchMyChatRooms,
   fetchMyNotifications,
+  fetchTechnicianPayouts,
   fetchTechnicianProfile,
   logoutRequest,
 } from "@/lib/api";
@@ -33,6 +38,9 @@ export function TechnicianShell({
   const [storedStatus, setStoredStatus] =
     useState<TechnicianVerificationStatus>("NOT_SUBMITTED");
   const [unreadCount, setUnreadCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [pendingPayoutCount, setPendingPayoutCount] = useState(0);
+  const [unreadChatsCount, setUnreadChatsCount] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +71,54 @@ export function TechnicianShell({
 
   const effectiveStatus = verificationStatusOverride ?? storedStatus;
   const isApproved = effectiveStatus === "APPROVED";
+
+  useEffect(() => {
+    if (!isApproved) return;
+    let active = true;
+    const loadActionCounts = () => {
+      fetchMyBookings()
+        .then((res) => {
+          if (!active) return;
+          setPendingRequestsCount(
+            res.bookings.filter((b) => b.status === "PENDING_TECHNICIAN").length
+          );
+        })
+        .catch(() => {});
+      fetchTechnicianPayouts()
+        .then((res) => {
+          if (active) setPendingPayoutCount(res.pendingCount);
+        })
+        .catch(() => {});
+    };
+    const loadChats = () => {
+      fetchMyChatRooms()
+        .then((res) => {
+          if (!active) return;
+          setUnreadChatsCount(
+            res.totalUnreadCount ??
+              res.rooms.reduce((sum, r) => sum + (r.unreadCount ?? 0), 0)
+          );
+        })
+        .catch(() => {});
+    };
+    loadActionCounts();
+    loadChats();
+    window.addEventListener(ADMIN_DATA_UPDATED_EVENT, loadActionCounts);
+    window.addEventListener(NOTIFICATIONS_SYNC_EVENT, loadActionCounts);
+    window.addEventListener(NOTIFICATIONS_SYNC_EVENT, loadChats);
+    window.addEventListener(CHATS_SYNC_EVENT, loadChats);
+    return () => {
+      active = false;
+      window.removeEventListener(ADMIN_DATA_UPDATED_EVENT, loadActionCounts);
+      window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, loadActionCounts);
+      window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, loadChats);
+      window.removeEventListener(CHATS_SYNC_EVENT, loadChats);
+    };
+  }, [isApproved]);
+
+  const dashboardAlertCount = pendingRequestsCount + pendingPayoutCount;
+  const totalAlerts =
+    unreadCount + (isApproved ? dashboardAlertCount + unreadChatsCount : 0);
 
   async function handleLogout() {
     await logoutRequest();
@@ -189,7 +245,25 @@ export function TechnicianShell({
             );
           }
 
-          const showBadge = item.key === "notifications" && unreadCount > 0;
+          const badgeCount =
+            item.key === "notifications"
+              ? unreadCount
+              : item.key === "chat"
+                ? unreadChatsCount
+                : item.key === "dashboard"
+                  ? dashboardAlertCount
+                  : item.key === "requests"
+                    ? pendingRequestsCount
+                    : 0;
+          const badgeLabel =
+            item.key === "notifications"
+              ? `${badgeCount} unread notifications`
+              : item.key === "chat"
+                ? `${badgeCount} unread chat ${badgeCount === 1 ? "message" : "messages"}`
+                : item.key === "requests"
+                  ? `${badgeCount} pending booking ${badgeCount === 1 ? "request" : "requests"}`
+                  : `${badgeCount} pending dashboard ${badgeCount === 1 ? "action" : "actions"}`;
+          const showBadge = badgeCount > 0;
           return (
             <Link
               key={item.key}
@@ -218,14 +292,14 @@ export function TechnicianShell({
               </span>
               {showBadge && (
                 <span
-                  aria-label={`${unreadCount} unread notifications`}
+                  aria-label={badgeLabel}
                   className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
                     active
                       ? "bg-white/25 text-white"
                       : "bg-harvest text-white shadow-xs"
                   }`}
                 >
-                  {unreadCount}
+                  {badgeCount}
                 </span>
               )}
             </Link>
@@ -292,7 +366,7 @@ export function TechnicianShell({
               aria-label="Toggle technician sidebar"
               className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
             >
-              {unreadCount > 0 && !mobileOpen && (
+              {totalAlerts > 0 && !mobileOpen && (
                 <span
                   aria-hidden="true"
                   className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"

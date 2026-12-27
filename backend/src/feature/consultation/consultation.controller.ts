@@ -931,6 +931,7 @@ export async function listMyChatRooms(
       last_message: string | null;
       last_message_type: string | null;
       last_message_at: Date | null;
+      unread_count: number;
     }>(
       `
       SELECT
@@ -949,7 +950,14 @@ export async function listMyChatRooms(
         b.farmer_note,
         lm.content AS last_message,
         lm.message_type::text AS last_message_type,
-        lm.created_at AS last_message_at
+        lm.created_at AS last_message_at,
+        (
+          SELECT COUNT(*)::int
+          FROM messages m
+          WHERE m.chat_room_id = cr.id
+            AND m.sender_id <> :userId
+            AND m.read_at IS NULL
+        ) AS unread_count
       FROM chat_rooms cr
       JOIN bookings b ON b.id = cr.booking_id
       JOIN users f ON f.id = b.farmer_id
@@ -967,26 +975,35 @@ export async function listMyChatRooms(
       { replacements: { userId }, type: QueryTypes.SELECT }
     );
 
+    const mappedRooms = rows.map((r) => ({
+      roomId: r.room_id,
+      bookingId: r.booking_id,
+      farmerId: r.farmer_id,
+      farmerName: r.farmer_name,
+      technicianId: r.technician_id,
+      technicianName: r.technician_name,
+      bookingStatus: r.booking_status,
+      finalPaid: Boolean(r.final_paid),
+      scheduledStartAt: r.scheduled_start_at,
+      farmerNote: r.farmer_note ?? "",
+      unreadCount: Number(r.unread_count ?? 0),
+      lastMessage:
+        r.last_message_type === "IMAGE"
+          ? r.last_message?.trim()
+            ? `Photo: ${r.last_message.trim()}`
+            : "Photo sent"
+          : (r.last_message ?? null),
+      lastMessageAt: r.last_message_at,
+    }));
+
+    const totalUnreadCount = mappedRooms.reduce(
+      (sum, r) => sum + r.unreadCount,
+      0
+    );
+
     res.status(200).json({
-      rooms: rows.map((r) => ({
-        roomId: r.room_id,
-        bookingId: r.booking_id,
-        farmerId: r.farmer_id,
-        farmerName: r.farmer_name,
-        technicianId: r.technician_id,
-        technicianName: r.technician_name,
-        bookingStatus: r.booking_status,
-        finalPaid: Boolean(r.final_paid),
-        scheduledStartAt: r.scheduled_start_at,
-        farmerNote: r.farmer_note ?? "",
-        lastMessage:
-          r.last_message_type === "IMAGE"
-            ? r.last_message?.trim()
-              ? `Photo: ${r.last_message.trim()}`
-              : "Photo sent"
-            : (r.last_message ?? null),
-        lastMessageAt: r.last_message_at,
-      })),
+      totalUnreadCount,
+      rooms: mappedRooms,
     });
   } catch (error) {
     console.error("List chat rooms error:", error);
@@ -1037,6 +1054,18 @@ export async function getBookingMessages(
       return;
     }
 
+    const markedRows = await sequelize.query<{ id: string }>(
+      `
+      UPDATE messages
+      SET read_at = NOW()
+      WHERE chat_room_id = :roomId
+        AND sender_id <> :userId
+        AND read_at IS NULL
+      RETURNING id
+      `,
+      { replacements: { roomId: room.room_id, userId }, type: QueryTypes.SELECT }
+    );
+
     const messages = await sequelize.query<{
       id: string;
       sender_id: string;
@@ -1073,6 +1102,7 @@ export async function getBookingMessages(
       roomId: room.room_id,
       bookingId,
       finalPaid: Boolean(room.final_paid),
+      markedReadCount: markedRows.length,
       messages: messages.map((m) => ({
         id: m.id,
         senderId: m.sender_id,
@@ -1152,18 +1182,13 @@ export async function postBookingMessage(
       farmer_id: string;
       technician_id: string;
       booking_status: string;
-      final_paid: boolean;
     }>(
       `
       SELECT
         cr.id AS room_id,
         b.farmer_id,
         b.technician_id,
-        b.status::text AS booking_status,
-        EXISTS (
-          SELECT 1 FROM payments p
-          WHERE p.booking_id = b.id AND p.payment_type = 'FINAL' AND p.status IN ('ADMIN_CONFIRMED', 'SUCCESS')
-        ) AS final_paid
+        b.status::text AS booking_status
       FROM chat_rooms cr
       JOIN bookings b ON b.id = cr.booking_id
       WHERE b.id = :bookingId
@@ -1180,13 +1205,6 @@ export async function postBookingMessage(
     if (room.farmer_id !== userId && room.technician_id !== userId) {
       await transaction.rollback();
       res.status(403).json({ message: "Forbidden: not a participant." });
-      return;
-    }
-    if (room.final_paid) {
-      await transaction.rollback();
-      res.status(403).json({
-        message: "Chat is locked because the final payment has been confirmed by admin.",
-      });
       return;
     }
 

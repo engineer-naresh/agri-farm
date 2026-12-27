@@ -181,32 +181,58 @@ export function TechnicianDashboardView({
       <div role="tablist" className="flex flex-wrap gap-3">
         {(
           [
-            { key: "requests", label: "Requests" },
+            {
+              key: "requests",
+              label: "Requests",
+              badge: newRequests,
+              badgeLabel: `${newRequests} pending booking ${newRequests === 1 ? "request" : "requests"}`,
+            },
             {
               key: "payouts",
-              label:
-                pendingPayoutCount > 0
-                  ? `Payouts (${pendingPayoutCount})`
-                  : "Payouts",
+              label: "Payouts",
+              badge: pendingPayoutCount,
+              badgeLabel: `${pendingPayoutCount} pending payout ${pendingPayoutCount === 1 ? "confirmation" : "confirmations"}`,
             },
-            { key: "history", label: "History" },
+            { key: "history", label: "History", badge: 0, badgeLabel: "" },
           ] as const
-        ).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            className={`btn-agri px-7 py-2.5 text-sm font-semibold ${
-              activeTab === tab.key
-                ? "btn-agri-primary text-white"
-                : "btn-agri-outline border border-border bg-surface-solid text-foreground hover:bg-surface-tint hover:text-primary"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        ).map((tab) => {
+          const isActive = activeTab === tab.key;
+          const showBadge = tab.badge > 0;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.key)}
+              className={`btn-agri relative inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold ${
+                isActive
+                  ? "btn-agri-primary text-white"
+                  : "btn-agri-outline border border-border bg-surface-solid text-foreground hover:bg-surface-tint hover:text-primary"
+              }`}
+            >
+              {showBadge && (
+                <span aria-hidden="true" className="relative flex h-2 w-2 shrink-0">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-harvest" />
+                </span>
+              )}
+              <span>{tab.label}</span>
+              {showBadge && (
+                <span
+                  aria-label={tab.badgeLabel}
+                  className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                    isActive
+                      ? "bg-white/25 text-white"
+                      : "bg-harvest text-white shadow-xs"
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {feedback && (

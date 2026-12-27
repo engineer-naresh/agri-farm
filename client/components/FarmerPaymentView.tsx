@@ -196,7 +196,7 @@ export function FarmerPaymentView() {
         </p>
         <p className="mt-2 text-xs text-muted">
           {isFinal
-            ? "Once admin confirms receipt, chat locks and the admin transfers the technician's share (keeping the platform fee)."
+            ? "Once admin confirms receipt, the admin transfers the technician's share (keeping the platform fee). Your chat remains open."
             : "Once admin confirms receipt and transfers it to the technician, the technician verifies receipt and your consultation chat unlocks."}
         </p>
         <Link

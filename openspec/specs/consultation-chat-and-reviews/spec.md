@@ -6,7 +6,7 @@ Provides one private text-and-image chat room per accepted/confirmed consultatio
 ## Requirements
 
 ### Requirement: One Chat Room per Booking
-Each confirmed consultation booking SHALL have exactly one `chat_rooms` row enforced by a unique constraint on `booking_id`. Only the booking's farmer and assigned technician MAY read or send messages in that room. Any administrative access MUST be explicitly authorized and recorded in `admin_action_logs`. Chat rooms MUST unlock only after the technician confirms receipt of the `ADVANCE` payout and MUST lock for new messages once the admin confirms receipt of the `FINAL` payment.
+Each confirmed consultation booking SHALL have exactly one `chat_rooms` row enforced by a unique constraint on `booking_id`. Only the booking's farmer and assigned technician MAY read or send messages in that room. Any administrative access MUST be explicitly authorized and recorded in `admin_action_logs`. Chat rooms MUST unlock only after the technician confirms receipt of the `ADVANCE` payout and SHALL remain open for messaging even after the `FINAL` payment is confirmed by admin.
 
 #### Scenario: Create chat room on confirmed advance
 - **WHEN** an `ADVANCE` payout transitions to `TECH_CONFIRMED` and the booking transitions to `CONFIRMED`
@@ -16,9 +16,9 @@ Each confirmed consultation booking SHALL have exactly one `chat_rooms` row enfo
 - **WHEN** a farmer submits an `ADVANCE` screenshot or an admin sets `payments.status = ADMIN_CONFIRMED` or sends the payout, but the technician has not yet confirmed receipt
 - **THEN** no `chat_rooms` record exists and the booking remains `ACCEPTED_AWAITING_ADVANCE`
 
-#### Scenario: Chat locks when admin confirms final payment
-- **WHEN** a `FINAL` payment transitions to `ADMIN_CONFIRMED`
-- **THEN** the backend rejects new messages with `403 Forbidden` and the client disables the chat composer while keeping message history readable
+#### Scenario: Chat remains open after final payment confirmation
+- **WHEN** a `FINAL` payment transitions to `ADMIN_CONFIRMED` (or legacy `SUCCESS`)
+- **THEN** the room displays a `PAID` badge while keeping message sending enabled for both farmer and technician, and the farmer chat header displays a **Rebook Technician** button
 
 #### Scenario: Block non-participant access
 - **WHEN** a user who is neither the booking's farmer nor assigned technician requests chat messages or posts a message
@@ -43,12 +43,20 @@ Chat rooms SHALL support `TEXT` and `IMAGE` messages stored in `messages` (`chat
 - **WHEN** a participant attempts to send a non-PNG/JPEG file, spoofed signature, or file exceeding 10 MB
 - **THEN** the system rejects the message with `400 Bad Request`
 
-### Requirement: Rebook Technician from Completed Chat
-When a farmer's consultation chat is closed (`finalPaid` / `FINAL` payment confirmed by admin), the UI SHALL display a **Rebook Technician** button inside the disabled chat footer and on the completed booking card that navigates to `/dashboard/farmer/book-technician?technicianId=<id>` so the full booking, advance payment, consultation chat, and final settlement cycle can repeat.
+#### Scenario: View full chat image in lightbox or new tab
+- **WHEN** a participant clicks a chat image thumbnail or its **View full** / **Open in tab** links
+- **THEN** the image opens in a full-viewport portal lightbox (`document.body`, with **Open in Tab**, **Download**, Escape/backdrop close) or directly in a new browser tab via the authenticated `blob:` URL
 
-#### Scenario: Rebook technician from closed chat footer
-- **WHEN** a farmer views a chat room whose `FINAL` payment has been confirmed and the composer is disabled
-- **THEN** a **Rebook Technician** button appears next to the locked notice and links to `/dashboard/farmer/book-technician?technicianId=<technicianId>`
+#### Scenario: Unread chat message indicators and read tracking
+- **WHEN** the other participant has sent messages with `messages.read_at IS NULL`
+- **THEN** `GET /api/v1/chat-rooms` returns per-room `unreadCount` and `totalUnreadCount`, showing pulsing `bg-harvest` count badges on the **Chats** sidebar link and unselected room rows; opening/polling the room sets `read_at = NOW()` and dispatches `CHATS_SYNC_EVENT` to clear the badge immediately
+
+### Requirement: Rebook Technician from Completed Chat
+When a farmer's consultation chat has a confirmed final payment (`finalPaid = true`), the UI SHALL display a **Rebook Technician** button in the farmer chat header beside the `PAID` badge and on the completed booking card (`status === "COMPLETED" && finalConfirmed`) linking to `/dashboard/farmer/book-technician?technicianId=<id>` so the full booking, advance payment, consultation chat, and final settlement cycle can repeat.
+
+#### Scenario: Rebook technician from paid chat header
+- **WHEN** a farmer views a chat room whose `FINAL` payment has been confirmed (`PAID`)
+- **THEN** a **Rebook Technician** button appears in the header beside the `PAID` badge while keeping chat open, linking to `/dashboard/farmer/book-technician?technicianId=<technicianId>`
 
 #### Scenario: Rebook technician from completed booking card
 - **WHEN** a farmer views a `COMPLETED` booking with `finalConfirmed = true` on My Bookings

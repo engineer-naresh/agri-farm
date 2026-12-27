@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ApiError, BookingApiItem, fetchMyBookings } from "@/lib/api";
+import {
+  ApiError,
+  BookingApiItem,
+  canFarmerPayAdvance,
+  canFarmerPayFinal,
+  fetchMyBookings,
+} from "@/lib/api";
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -227,16 +233,8 @@ export function FarmerBookingsView() {
               booking.status === "EXPIRED" ||
               booking.status === "CANCELLED";
 
-            const canPayAdvance =
-              booking.status === "ACCEPTED_AWAITING_ADVANCE" &&
-              booking.advancePaymentStatus !== "AWAITING_ADMIN_REVIEW" &&
-              booking.advancePaymentStatus !== "ADMIN_CONFIRMED" &&
-              booking.advancePaymentStatus !== "SUCCESS";
-
-            const canPayFinal =
-              booking.status === "COMPLETED" &&
-              !booking.finalConfirmed &&
-              booking.finalPaymentStatus !== "AWAITING_ADMIN_REVIEW";
+            const canPayAdvance = canFarmerPayAdvance(booking);
+            const canPayFinal = canFarmerPayFinal(booking);
 
             const hopNote =
               booking.status === "COMPLETED"

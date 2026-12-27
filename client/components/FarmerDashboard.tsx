@@ -7,6 +7,7 @@ import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   CropCatalogApiItem,
+  countFarmerActionablePayments,
   createAiRequestApi,
   fetchCropCatalog,
   fetchMyAiRequests,
@@ -64,13 +65,7 @@ export function FarmerDashboard() {
             b.status === "IN_PROGRESS"
         ).length
       );
-      setPendingPaymentsCount(
-        bookings.filter(
-          (b) =>
-            (b.status === "ACCEPTED_AWAITING_ADVANCE" && !b.advancePaid) ||
-            (b.status === "COMPLETED" && !b.finalPaid)
-        ).length
-      );
+      setPendingPaymentsCount(countFarmerActionablePayments(bookings));
       setAiRequestsCount(aiRes.requests.length);
       setCropOptions(cropsRes.crops);
     });
@@ -197,6 +192,7 @@ export function FarmerDashboard() {
       value: pendingPaymentsCount,
       href: "/dashboard/farmer/bookings",
       accent: "from-[#d99b26] to-[#a66d14]",
+      alert: pendingPaymentsCount > 0,
     },
   ];
 
@@ -209,13 +205,20 @@ export function FarmerDashboard() {
             href={card.href}
             className="btn-agri group flex flex-col justify-between rounded-3xl border border-border bg-surface-solid/90 p-5 text-left shadow-xs hover:border-accent/50 hover:shadow-md"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-muted group-hover:text-primary">
                 {card.label}
               </span>
-              <span
-                className={`h-2.5 w-2.5 rounded-full bg-gradient-to-br ${card.accent}`}
-              />
+              {"alert" in card && card.alert ? (
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-harvest opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-harvest" />
+                </span>
+              ) : (
+                <span
+                  className={`h-2.5 w-2.5 rounded-full bg-gradient-to-br ${card.accent}`}
+                />
+              )}
             </div>
             <p className="mt-3 text-3xl font-extrabold tracking-tight text-foreground">
               {card.value}

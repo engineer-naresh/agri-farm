@@ -3,7 +3,12 @@
 import Link from "next/link";
 import { ReactNode, useEffect, useState } from "react";
 import {
+  ADMIN_DATA_UPDATED_EVENT,
+  CHATS_SYNC_EVENT,
   NOTIFICATIONS_SYNC_EVENT,
+  countFarmerActionablePayments,
+  fetchMyBookings,
+  fetchMyChatRooms,
   fetchMyNotifications,
   logoutRequest,
 } from "@/lib/api";
@@ -104,21 +109,54 @@ export function FarmerShell({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [actionablePaymentsCount, setActionablePaymentsCount] = useState(0);
+  const [unreadChatsCount, setUnreadChatsCount] = useState(0);
 
   useEffect(() => {
     let active = true;
-    const load = () => {
+    const loadNotifs = () => {
       fetchMyNotifications()
         .then((res) => {
           if (active) setUnreadCount(res.unreadCount);
         })
         .catch(() => {});
     };
-    load();
-    window.addEventListener(NOTIFICATIONS_SYNC_EVENT, load);
+    const loadPayments = () => {
+      fetchMyBookings()
+        .then((res) => {
+          if (active) {
+            setActionablePaymentsCount(
+              countFarmerActionablePayments(res.bookings)
+            );
+          }
+        })
+        .catch(() => {});
+    };
+    const loadChats = () => {
+      fetchMyChatRooms()
+        .then((res) => {
+          if (!active) return;
+          setUnreadChatsCount(
+            res.totalUnreadCount ??
+              res.rooms.reduce((sum, r) => sum + (r.unreadCount ?? 0), 0)
+          );
+        })
+        .catch(() => {});
+    };
+    const loadAll = () => {
+      loadNotifs();
+      loadPayments();
+      loadChats();
+    };
+    loadAll();
+    window.addEventListener(NOTIFICATIONS_SYNC_EVENT, loadAll);
+    window.addEventListener(ADMIN_DATA_UPDATED_EVENT, loadPayments);
+    window.addEventListener(CHATS_SYNC_EVENT, loadChats);
     return () => {
       active = false;
-      window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, load);
+      window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, loadAll);
+      window.removeEventListener(ADMIN_DATA_UPDATED_EVENT, loadPayments);
+      window.removeEventListener(CHATS_SYNC_EVENT, loadChats);
     };
   }, []);
 
@@ -132,12 +170,28 @@ export function FarmerShell({
     window.location.assign("/login");
   }
 
+  const totalAlerts = unreadCount + actionablePaymentsCount + unreadChatsCount;
+
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between gap-6">
       <nav aria-label="Farmer navigation" className="flex flex-col gap-1.5">
         {NAV_ITEMS.map((item) => {
           const active = isItemActive(item.key);
-          const showBadge = item.key === "notifications" && unreadCount > 0;
+          const badgeCount =
+            item.key === "notifications"
+              ? unreadCount
+              : item.key === "chats"
+                ? unreadChatsCount
+                : item.key === "dashboard" || item.key === "bookings"
+                  ? actionablePaymentsCount
+                  : 0;
+          const badgeLabel =
+            item.key === "notifications"
+              ? `${badgeCount} unread notifications`
+              : item.key === "chats"
+                ? `${badgeCount} unread chat ${badgeCount === 1 ? "message" : "messages"}`
+                : `${badgeCount} pending payment ${badgeCount === 1 ? "action" : "actions"}`;
+          const showBadge = badgeCount > 0;
           return (
             <Link
               key={item.key}
@@ -166,14 +220,14 @@ export function FarmerShell({
               </span>
               {showBadge && (
                 <span
-                  aria-label={`${unreadCount} unread notifications`}
+                  aria-label={badgeLabel}
                   className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
                     active
                       ? "bg-white/25 text-white"
                       : "bg-harvest text-white shadow-xs"
                   }`}
                 >
-                  {unreadCount}
+                  {badgeCount}
                 </span>
               )}
             </Link>
@@ -241,7 +295,7 @@ export function FarmerShell({
               aria-label="Toggle farmer sidebar"
               className="btn-agri btn-agri-outline relative inline-flex h-10 w-10 items-center justify-center border border-border bg-surface-solid text-foreground lg:hidden"
             >
-              {unreadCount > 0 && !mobileOpen && (
+              {totalAlerts > 0 && !mobileOpen && (
                 <span
                   aria-hidden="true"
                   className="absolute right-2 top-2 h-2 w-2 rounded-full bg-harvest ring-2 ring-surface-solid"

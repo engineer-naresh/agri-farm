@@ -1092,7 +1092,7 @@ export async function confirmAdminPayment(
           body:
             payment.payment_type === "ADVANCE"
               ? `Admin confirmed Rs ${payment.amount}. Transfer to the technician is next; chat unlocks once the technician confirms receipt.`
-              : `Admin confirmed your final Rs ${payment.amount} payment. Consultation chat is now locked while final payout is transferred.`,
+              : `Admin confirmed your final Rs ${payment.amount} payment. Final payout transfer to the technician is next; consultation chat remains open.`,
           bookingId: payment.booking_id,
         },
         transaction,
@@ -1105,7 +1105,7 @@ export async function confirmAdminPayment(
       status: "ADMIN_CONFIRMED",
       paymentType: payment.payment_type,
       bookingId: payment.booking_id,
-      chatLocked: payment.payment_type === "FINAL",
+      chatLocked: false,
     });
   } catch (error) {
     await transaction.rollback();
