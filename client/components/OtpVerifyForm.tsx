@@ -215,23 +215,7 @@ export function OtpVerifyForm() {
   return (
     <div className="flex flex-col justify-center">
       <div className="mb-6">
-        <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
-          <svg
-            aria-hidden="true"
-            className="h-3.5 w-3.5 text-accent"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          </svg>
-          {isTechnician ? t("badgeTechnician") : t("badgeFarmer")}
-        </span>
-
-        <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+        <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
           {t("title")}
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-muted">

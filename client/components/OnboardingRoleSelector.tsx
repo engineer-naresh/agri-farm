@@ -148,11 +148,7 @@ export function OnboardingRoleSelector() {
     <div className="flex flex-col items-center">
       {/* Header */}
       <div className="mb-8 text-center">
-        <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
-          <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          {t("stepBadge")}
-        </span>
-        <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+        <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
           {t("title")}
         </h1>
         <p className="mt-1.5 text-sm text-muted">

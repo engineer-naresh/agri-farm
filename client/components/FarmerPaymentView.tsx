@@ -212,11 +212,8 @@ export function FarmerPaymentView() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <span className="inline-flex items-center rounded-full border border-accent/30 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
-          {isFinal ? "Final Settlement (80%)" : "Advance Installment (20%)"}
-        </span>
-        <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
-          {isFinal ? "Final Payment" : "Advance Payment"}
+        <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+          {isFinal ? "Final Payment (80%)" : "Advance Payment (20%)"}
         </h1>
         <p className="mt-1 text-sm text-muted">
           Send funds to the single official AgriFarm admin account below, then upload your payment screenshot for verification.

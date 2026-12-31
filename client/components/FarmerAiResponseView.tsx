@@ -273,10 +273,7 @@ export function FarmerAiResponseView() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3 py-0.5 text-xs font-semibold text-primary">
-            {t("badge")}
-          </span>
-          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-foreground">
+          <h1 className="text-2xl font-extrabold tracking-tight text-foreground">
             {t("title")}
           </h1>
         </div>

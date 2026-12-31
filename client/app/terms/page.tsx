@@ -37,10 +37,7 @@ export default async function TermsPage() {
         </Link>
 
         <article className="agri-card mt-6 rounded-[2rem] p-6 sm:p-10">
-          <span className="text-xs font-semibold uppercase tracking-widest text-accent">
-            {t("badge")}
-          </span>
-          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
+          <h1 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">
             {t("title")}
           </h1>
           <p className="mt-2 text-sm text-muted">

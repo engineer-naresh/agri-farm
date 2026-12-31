@@ -15,7 +15,6 @@ export const metadata: Metadata = {
 function OtpFormFallback() {
   return (
     <div className="space-y-4 py-6">
-      <div className="h-6 w-36 animate-pulse rounded-full bg-surface-tint" />
       <div className="h-9 w-56 animate-pulse rounded-xl bg-surface-tint" />
       <div className="grid grid-cols-6 gap-2 sm:gap-3">
         {Array.from({ length: 6 }).map((_, idx) => (
@@ -91,10 +90,7 @@ export default async function VerifyOtpPage() {
             />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#123320]/80 via-[#123320]/25 to-transparent" />
             <div className="absolute inset-x-0 bottom-0 p-6 text-white">
-              <p className="text-xs font-semibold uppercase tracking-widest text-emerald-200">
-                {t("sideLabel")}
-              </p>
-              <p className="mt-1.5 text-lg font-bold leading-snug sm:text-xl">
+              <p className="text-lg font-bold leading-snug sm:text-xl">
                 {t("sideTitle")}
               </p>
             </div>

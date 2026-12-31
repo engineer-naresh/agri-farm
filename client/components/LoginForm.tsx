@@ -119,11 +119,7 @@ export function LoginForm() {
   return (
     <div>
       <div className="mb-5">
-        <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
-          <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-          {t("pageBadge")}
-        </span>
-        <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+        <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
           {t("title")}
         </h1>
         <p className="mt-1 text-sm text-muted">

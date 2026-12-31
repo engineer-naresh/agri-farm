@@ -124,19 +124,7 @@ export default async function Home() {
         <section className="grid items-stretch gap-8 lg:grid-cols-[minmax(340px,435px)_1fr] lg:gap-10">
           <div className="flex flex-col justify-center gap-5">
             <div>
-              <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-solid/80 px-3.5 py-1 text-xs font-semibold text-primary shadow-xs backdrop-blur-xs">
-                <svg
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 text-accent"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <path d="M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8Z" />
-                </svg>
-                {t("badge")}
-              </span>
-
-              <h1 className="mt-3.5 text-3xl font-extrabold leading-tight tracking-tight text-foreground sm:text-[2.5rem]">
+              <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-foreground sm:text-[2.5rem]">
                 {t("titleLine1")}
                 <br />
                 <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
@@ -168,10 +156,7 @@ export default async function Home() {
         <section id="about" className="mt-24 scroll-mt-24">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <span className="text-xs font-semibold uppercase tracking-widest text-accent">
-                {t("howItWorksLabel")}
-              </span>
-              <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+              <h2 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
                 {t("howItWorksTitle")}
               </h2>
             </div>
@@ -202,10 +187,7 @@ export default async function Home() {
         {/* What Farmers Say? */}
         <section className="mt-24">
           <div className="text-center sm:text-left">
-            <span className="text-xs font-semibold uppercase tracking-widest text-accent">
-              {t("storiesLabel")}
-            </span>
-            <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+            <h2 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
               {t("storiesTitle")}
             </h2>
           </div>
@@ -263,10 +245,7 @@ export default async function Home() {
             <div className="pointer-events-none absolute -bottom-20 -right-16 h-56 w-56 rounded-full bg-harvest/25 blur-3xl" />
 
             <div className="relative z-10">
-              <span className="inline-flex items-center rounded-full border border-white/25 bg-white/10 px-4 py-1 text-xs font-semibold tracking-wide text-emerald-50 backdrop-blur-xs">
-                {t("techBannerBadge")}
-              </span>
-              <h2 className="mt-4 text-2xl font-extrabold tracking-tight sm:text-4xl">
+              <h2 className="text-2xl font-extrabold tracking-tight sm:text-4xl">
                 {t("techBannerTitle")}
               </h2>
               <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-emerald-100 sm:text-base">

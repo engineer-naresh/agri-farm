@@ -141,12 +141,7 @@ export function RoleDashboardView({ expectedRole }: { expectedRole: UserRole }) 
 
         {/* Main Card */}
         <div className="agri-card rounded-[2rem] p-6 sm:p-10">
-          <span
-            className={`inline-flex items-center rounded-full border px-3.5 py-1 text-xs font-semibold ${copy.badgeClass}`}
-          >
-            {copy.badge}
-          </span>
-          <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
             {copy.title}
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted sm:text-base">
