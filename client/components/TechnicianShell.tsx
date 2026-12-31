@@ -342,9 +342,9 @@ export function TechnicianShell({
           <div className="mb-6 flex items-center justify-between border-b border-border pb-4">
             <Link
               href="/"
-              className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="btn-agri inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1.5 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:gap-2.5 sm:px-2"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-linear-to-br from-accent to-primary text-white shadow-sm">
+              <span className="flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-full bg-linear-to-br from-accent to-primary text-white shadow-sm">
                 <svg
                   aria-hidden="true"
                   className="h-5 w-5"
@@ -365,9 +365,8 @@ export function TechnicianShell({
               </span>
             </Link>
 
-            <div className="flex items-center gap-2.5">
-              <LanguageSwitcher compact className="lg:hidden" />
-              <LanguageSwitcher className="hidden lg:inline-flex" />
+            <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+              <LanguageSwitcher />
               <span className="hidden rounded-full border border-harvest/35 bg-amber-50 px-3.5 py-1 text-xs font-semibold text-amber-800 lg:inline-flex">
                 {t("portalBadge")} · {isApproved ? t("verified") : effectiveStatus.replace("_", " ")}
               </span>

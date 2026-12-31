@@ -172,15 +172,15 @@ export function SignupForm() {
 
   return (
     <div className="flex flex-col justify-center">
-      <div className="mb-5">
+      <div className="mb-3.5">
         <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
           {isTechnician ? t("badgeTechnician") : t("badgeFarmer")}
         </span>
-        <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+        <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
           {t("title")}
         </h1>
-        <p className="mt-1.5 text-sm text-muted">
+        <p className="mt-1 text-sm text-muted">
           {isTechnician ? t("subtitleTechnician") : t("subtitleFarmer")}
         </p>
       </div>
@@ -188,7 +188,7 @@ export function SignupForm() {
       {(fromDiagnosis || pendingDraft) && (
         <div
           role="status"
-          className="animate-pop-in mb-4 rounded-2xl border border-accent/35 bg-surface-tint/85 px-4 py-3 text-xs text-foreground"
+          className="animate-pop-in mb-3 rounded-2xl border border-accent/35 bg-surface-tint/85 px-3.5 py-2 text-xs text-foreground"
         >
           <p className="font-semibold text-primary">
             {t("draftSaved")}
@@ -208,12 +208,12 @@ export function SignupForm() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <form onSubmit={handleSubmit} className="space-y-3" noValidate>
         {/* Email */}
         <div>
           <label
             htmlFor="signup-email"
-            className="mb-1.5 block text-xs font-semibold text-muted"
+            className="mb-1 block text-xs font-semibold text-muted"
           >
             {t("emailLabel")}
           </label>
@@ -227,21 +227,31 @@ export function SignupForm() {
               setError(null);
             }}
             placeholder="name@gmail.com"
-            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
-          <p className="mt-1 text-[11px] text-muted">
+          <p className="mt-0.5 text-[11px] leading-tight text-muted">
             {t("emailHintPrefix")} <span className="font-semibold text-primary">@gmail.com</span> {t("emailHintSuffix")}
           </p>
         </div>
 
         {/* Password */}
         <div>
-          <label
-            htmlFor="signup-password"
-            className="mb-1.5 block text-xs font-semibold text-muted"
-          >
-            {t("passwordLabel")}
-          </label>
+          <div className="mb-1 flex items-center justify-between">
+            <label
+              htmlFor="signup-password"
+              className="block text-xs font-semibold text-muted"
+            >
+              {t("passwordLabel")}
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-pressed={showPassword}
+              className="btn-agri px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-surface-tint"
+            >
+              {showPassword ? tc("hide") : tc("show")}
+            </button>
+          </div>
           <input
             id="signup-password"
             type={showPassword ? "text" : "password"}
@@ -252,25 +262,15 @@ export function SignupForm() {
               setError(null);
             }}
             placeholder={t("passwordPlaceholder")}
-            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
-          <div className="mt-1.5 flex justify-end">
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-pressed={showPassword}
-              className="btn-agri px-2.5 py-0.5 text-xs font-semibold text-primary hover:bg-surface-tint"
-            >
-              {showPassword ? t("hidePassword") : t("showPassword")}
-            </button>
-          </div>
         </div>
 
         {/* Phone No (OTP) */}
         <div>
           <label
             htmlFor="signup-phone"
-            className="mb-1.5 block text-xs font-semibold text-muted"
+            className="mb-1 block text-xs font-semibold text-muted"
           >
             {t("phoneLabel")}
           </label>
@@ -284,7 +284,7 @@ export function SignupForm() {
               setError(null);
             }}
             placeholder="+977-XXXXXXXXXX"
-            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
         </div>
 
@@ -310,7 +310,7 @@ export function SignupForm() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           <span>{isSubmitting ? t("submitting") : t("submitButton")}</span>
           <svg
@@ -330,7 +330,7 @@ export function SignupForm() {
       </form>
 
       {/* Or Divider */}
-      <div className="my-4 flex items-center gap-3">
+      <div className="my-2.5 flex items-center gap-3">
         <span className="h-px flex-1 bg-border" />
         <span className="text-xs font-semibold uppercase tracking-wider text-muted">
           {tc("or")}
@@ -343,7 +343,7 @@ export function SignupForm() {
         type="button"
         onClick={handleGoogleSignup}
         disabled={isGoogleSubmitting || isSubmitting}
-        className="btn-agri btn-agri-outline flex w-full items-center justify-center gap-2.5 border border-border bg-surface-solid px-6 py-3 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint/60 disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="btn-agri btn-agri-outline flex w-full items-center justify-center gap-2.5 border border-border bg-surface-solid px-6 py-2.5 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint/60 disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24">
           <path
@@ -369,7 +369,7 @@ export function SignupForm() {
       </button>
 
       {/* Footer login link */}
-      <p className="mt-5 text-center text-sm text-muted">
+      <p className="mt-3.5 text-center text-sm text-muted">
         {t("haveAccount")}{" "}
         <Link
           href="/login"

@@ -7,17 +7,15 @@ import { setLocale } from "@/i18n/actions";
 import type { Locale } from "@/i18n/config";
 
 interface LanguageSwitcherProps {
-  compact?: boolean;
   className?: string;
 }
 
-const OPTIONS: Array<{ code: Locale; label: string; shortLabel: string; ariaLabel: string }> = [
-  { code: "ne", label: "नेपाली", shortLabel: "ने", ariaLabel: "भाषा नेपालीमा परिवर्तन गर्नुहोस्" },
-  { code: "en", label: "EN", shortLabel: "EN", ariaLabel: "Switch language to English" },
+const OPTIONS: Array<{ code: Locale; label: string; ariaLabel: string }> = [
+  { code: "ne", label: "नेपाली", ariaLabel: "भाषा नेपालीमा परिवर्तन गर्नुहोस्" },
+  { code: "en", label: "EN", ariaLabel: "Switch language to English" },
 ];
 
 export function LanguageSwitcher({
-  compact = false,
   className = "",
 }: LanguageSwitcherProps) {
   const locale = useLocale();
@@ -51,15 +49,13 @@ export function LanguageSwitcher({
             aria-pressed={active}
             aria-label={option.ariaLabel}
             onClick={() => handleSwitch(option.code)}
-            className={`cursor-pointer rounded-full font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-              compact ? "px-2 py-1 text-[11px]" : "px-2.5 py-1 text-xs"
-            } ${
+            className={`cursor-pointer whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:px-2.5 sm:text-xs ${
               active
                 ? "bg-primary text-white shadow-2xs"
                 : "text-muted hover:bg-surface-tint hover:text-primary"
             }`}
           >
-            {compact ? option.shortLabel : option.label}
+            {option.label}
           </button>
         );
       })}

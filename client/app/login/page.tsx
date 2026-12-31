@@ -14,15 +14,15 @@ export default async function LoginPage() {
   const tc = await getTranslations("common");
 
   return (
-    <div className="agri-contour-bg flex min-h-screen flex-col items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
+    <div className="agri-contour-bg flex min-h-dvh flex-col items-center justify-center px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
       <div className="w-full max-w-md">
         {/* Brand header */}
-        <div className="mb-5 flex items-center justify-between gap-3">
+        <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
           <Link
             href="/"
-            className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="btn-agri inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1.5 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:gap-2.5 sm:px-2"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
+            <span className="flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
               <svg
                 aria-hidden="true"
                 className="h-5 w-5"
@@ -43,19 +43,21 @@ export default async function LoginPage() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher compact />
+          <div className="flex shrink-0 items-center gap-2">
+            <LanguageSwitcher />
             <Link
               href="/"
-              className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-3.5 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
+              aria-label={tc("home")}
+              className="btn-agri btn-agri-outline shrink-0 whitespace-nowrap border border-border bg-surface-solid/85 px-3 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary sm:px-3.5"
             >
-              ← {tc("home")}
+              <span aria-hidden="true">←</span>
+              <span className="hidden sm:inline"> {tc("home")}</span>
             </Link>
           </div>
         </div>
 
         {/* Centered Single-Column Login Card */}
-        <div className="agri-card rounded-[2rem] px-6 py-8 sm:px-8 sm:py-10">
+        <div className="agri-card rounded-[2rem] px-5 py-6 sm:px-8 sm:py-7">
           <LoginForm />
         </div>
       </div>

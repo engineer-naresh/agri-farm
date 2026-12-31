@@ -30,15 +30,15 @@ export default async function SignupPage() {
   const tc = await getTranslations("common");
 
   return (
-    <div className="agri-contour-bg flex min-h-screen flex-col items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
+    <div className="agri-contour-bg flex min-h-dvh flex-col items-center justify-center px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
       <div className="w-full max-w-5xl">
         {/* Top-left Brand Header matching wireframe */}
-        <div className="mb-5 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2 sm:mb-4">
           <Link
             href="/"
-            className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="btn-agri inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1.5 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:gap-2.5 sm:px-2"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
+            <span className="flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
               <svg
                 aria-hidden="true"
                 className="h-5 w-5"
@@ -59,21 +59,23 @@ export default async function SignupPage() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher compact />
+          <div className="flex shrink-0 items-center gap-2">
+            <LanguageSwitcher />
             <Link
               href="/"
-              className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-4 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
+              aria-label={tc("backToHome")}
+              className="btn-agri btn-agri-outline shrink-0 whitespace-nowrap border border-border bg-surface-solid/85 px-3 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary sm:px-4"
             >
-              ← {tc("backToHome")}
+              <span aria-hidden="true">←</span>
+              <span className="hidden sm:inline"> {tc("backToHome")}</span>
             </Link>
           </div>
         </div>
 
-        {/* Split Card: Left Crop Image, Right Create Account Form */}
-        <div className="agri-card grid overflow-hidden rounded-[2rem] p-3 sm:p-4 lg:grid-cols-[1.05fr_1fr] lg:gap-4">
+        {/* Split Card: Left Crop Image (desktop), Right Create Account Form */}
+        <div className="agri-card grid overflow-hidden rounded-[2rem] p-2.5 sm:p-3.5 lg:grid-cols-[1.05fr_1fr] lg:gap-4">
           {/* Left Column: Image / Crop */}
-          <div className="group relative min-h-[260px] overflow-hidden rounded-[1.5rem] bg-surface-tint ring-1 ring-primary/10 lg:min-h-[560px]">
+          <div className="group relative hidden overflow-hidden rounded-[1.5rem] bg-surface-tint ring-1 ring-primary/10 lg:block">
             <Image
               src="/images/hero-farm.jpg"
               alt="Green terraced rice crops in Nepal"
@@ -94,7 +96,7 @@ export default async function SignupPage() {
           </div>
 
           {/* Right Column: Form */}
-          <div className="px-3 py-6 sm:px-6 sm:py-8 lg:px-8">
+          <div className="px-3 py-4 sm:px-6 sm:py-5 lg:px-7">
             <Suspense fallback={<SignupFormFallback />}>
               <SignupForm />
             </Suspense>

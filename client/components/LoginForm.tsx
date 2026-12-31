@@ -118,25 +118,25 @@ export function LoginForm() {
 
   return (
     <div>
-      <div className="mb-7">
+      <div className="mb-5">
         <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface-tint px-3.5 py-1 text-xs font-semibold text-primary">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
           {t("pageBadge")}
         </span>
-        <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+        <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
           {t("title")}
         </h1>
-        <p className="mt-1.5 text-sm text-muted">
+        <p className="mt-1 text-sm text-muted">
           {t("subtitle")}
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <form onSubmit={handleSubmit} className="space-y-3" noValidate>
         {/* Email */}
         <div>
           <label
             htmlFor="login-email"
-            className="mb-1.5 block text-xs font-semibold text-muted"
+            className="mb-1 block text-xs font-semibold text-muted"
           >
             {t("emailLabel")}
           </label>
@@ -150,13 +150,13 @@ export function LoginForm() {
               setError(null);
             }}
             placeholder="name@gmail.com"
-            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
         </div>
 
         {/* Password */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between">
+          <div className="mb-1 flex items-center justify-between">
             <label
               htmlFor="login-password"
               className="block text-xs font-semibold text-muted"
@@ -182,9 +182,9 @@ export function LoginForm() {
               setError(null);
             }}
             placeholder={t("passwordPlaceholder")}
-            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-3 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
+            className="w-full rounded-2xl border border-border bg-surface-solid/95 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/65 outline-none transition-all focus:border-primary focus:bg-surface-solid focus:ring-2 focus:ring-primary/20"
           />
-          <div className="mt-2 flex justify-end">
+          <div className="mt-1 flex justify-end">
             <button
               type="button"
               onClick={handleForgotPassword}
@@ -217,7 +217,7 @@ export function LoginForm() {
         <button
           type="submit"
           disabled={isSubmitting}
-          className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="btn-agri btn-agri-primary flex w-full items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           <span>{isSubmitting ? t("submitting") : t("submitButton")}</span>
           <svg
@@ -241,7 +241,7 @@ export function LoginForm() {
         type="button"
         onClick={handleGoogleLogin}
         disabled={isGoogleSubmitting || isSubmitting}
-        className="btn-agri btn-agri-outline mt-3.5 flex w-full items-center justify-center gap-2.5 border border-border bg-surface-solid px-6 py-3 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint/60 disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="btn-agri btn-agri-outline mt-2.5 flex w-full items-center justify-center gap-2.5 border border-border bg-surface-solid px-6 py-2.5 text-sm font-semibold text-foreground hover:border-primary/40 hover:bg-surface-tint/60 disabled:cursor-not-allowed disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24">
           <path
@@ -267,7 +267,7 @@ export function LoginForm() {
       </button>
 
       {/* New user? Sign Up */}
-      <p className="mt-6 text-center text-sm text-muted">
+      <p className="mt-4 text-center text-sm text-muted">
         {t("newUser")}{" "}
         <Link
           href="/signup"

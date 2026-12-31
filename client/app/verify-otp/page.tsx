@@ -41,9 +41,9 @@ export default async function VerifyOtpPage() {
         <div className="mb-5 flex items-center justify-between">
           <Link
             href="/"
-            className="btn-agri inline-flex items-center gap-2.5 px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="btn-agri inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1.5 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:gap-2.5 sm:px-2"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
+            <span className="flex h-9 w-9 shrink-0 aspect-square items-center justify-center rounded-full bg-gradient-to-br from-accent to-primary text-white shadow-sm">
               <svg
                 aria-hidden="true"
                 className="h-5 w-5"
@@ -64,13 +64,15 @@ export default async function VerifyOtpPage() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-2">
-            <LanguageSwitcher compact />
+          <div className="flex shrink-0 items-center gap-2">
+            <LanguageSwitcher />
             <Link
               href="/signup"
-              className="btn-agri btn-agri-outline border border-border bg-surface-solid/85 px-4 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary"
+              aria-label={tc("backToSignup")}
+              className="btn-agri btn-agri-outline shrink-0 whitespace-nowrap border border-border bg-surface-solid/85 px-3 py-1.5 text-xs font-semibold text-muted hover:border-primary/40 hover:bg-surface-tint hover:text-primary sm:px-4"
             >
-              ← {tc("backToSignup")}
+              <span aria-hidden="true">←</span>
+              <span className="hidden sm:inline"> {tc("backToSignup")}</span>
             </Link>
           </div>
         </div>
