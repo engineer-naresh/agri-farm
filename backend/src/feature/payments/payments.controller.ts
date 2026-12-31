@@ -9,6 +9,14 @@ import {
   streamPrivateImage,
   validateImageDataUrl,
 } from "../../shared/image-validation.js";
+import {
+  STORAGE_BUCKETS,
+  type StorageObjectRef,
+  deleteStoredObjectsQuietly,
+  handleStorageError,
+  resolveStoredObjectBytes,
+  uploadPrivateObject,
+} from "../../shared/object-storage.js";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -84,6 +92,7 @@ export async function submitBookingPaymentProof(
     "payment-proof.png"
   );
 
+  let uploadedObject: StorageObjectRef | null = null;
   const transaction = await sequelize.transaction();
   try {
     // Idempotency guard: if key already exists for this booking, return existing record
@@ -197,6 +206,12 @@ export async function submitBookingPaymentProof(
     const technicianPayoutAmount = amount - adminCommissionAmount;
 
     const storageKey = `${bookingId}/${paymentType.toLowerCase()}/${crypto.randomUUID()}_${safeName}`;
+    uploadedObject = await uploadPrivateObject({
+      bucket: STORAGE_BUCKETS.PAYMENT_SCREENSHOTS,
+      key: storageKey,
+      buffer: parsedShot.buffer,
+      contentType: parsedShot.mimeType,
+    });
 
     const [inserted] = await sequelize.query<{ id: string }>(
       `
@@ -211,7 +226,7 @@ export async function submitBookingPaymentProof(
         gen_random_uuid(), :bookingId, :paymentType, :provider, :amount, 'NPR',
         :commissionPct, :adminCommissionAmount, :technicianPayoutAmount,
         :txId, :idempotencyKey, 'AWAITING_ADMIN_REVIEW',
-        'payment-screenshots', :storageKey, :mimeType, :sizeBytes, :fileData,
+        :screenshotBucket, :storageKey, :mimeType, :sizeBytes, NULL,
         NOW(), NOW()
       )
       RETURNING id
@@ -227,10 +242,10 @@ export async function submitBookingPaymentProof(
           technicianPayoutAmount,
           txId: referenceId,
           idempotencyKey,
-          storageKey,
+          screenshotBucket: uploadedObject.bucket,
+          storageKey: uploadedObject.key,
           mimeType: parsedShot.mimeType,
           sizeBytes: parsedShot.buffer.length,
-          fileData: parsedShot.buffer,
         },
         type: QueryTypes.SELECT,
         transaction,
@@ -278,6 +293,9 @@ export async function submitBookingPaymentProof(
     });
   } catch (error: unknown) {
     await transaction.rollback();
+    if (uploadedObject) {
+      await deleteStoredObjectsQuietly([uploadedObject]);
+    }
     const pgErr = error as { original?: { constraint?: string } };
     if (pgErr?.original?.constraint === "payments_txn_uq") {
       res.status(409).json({
@@ -285,8 +303,7 @@ export async function submitBookingPaymentProof(
       });
       return;
     }
-    console.error("Submit booking payment proof error:", error);
-    res.status(500).json({ message: "Failed to submit payment screenshot." });
+    handleStorageError(res, error, "Failed to submit payment screenshot.");
   }
 }
 
@@ -313,13 +330,14 @@ export async function getPaymentScreenshotFile(
     const [row] = await sequelize.query<{
       farmer_id: string;
       technician_id: string;
+      screenshot_bucket: string | null;
       screenshot_key: string | null;
       screenshot_mime_type: string | null;
       screenshot_file_data: Buffer | null;
     }>(
       `
       SELECT b.farmer_id, b.technician_id,
-             p.screenshot_key, p.screenshot_mime_type, p.screenshot_file_data
+             p.screenshot_bucket, p.screenshot_key, p.screenshot_mime_type, p.screenshot_file_data
       FROM payments p
       JOIN bookings b ON b.id = p.booking_id
       WHERE p.id = :paymentId
@@ -336,14 +354,19 @@ export async function getPaymentScreenshotFile(
       res.status(403).json({ message: "Forbidden: not authorized to view this screenshot." });
       return;
     }
-    if (!row.screenshot_file_data) {
+    const bytes = await resolveStoredObjectBytes({
+      legacyBytes: row.screenshot_file_data,
+      bucket: row.screenshot_bucket,
+      key: row.screenshot_key,
+    });
+    if (!bytes) {
       res.status(404).json({ message: "No screenshot attached to this payment." });
       return;
     }
 
     streamPrivateImage(
       res,
-      row.screenshot_file_data,
+      bytes,
       row.screenshot_mime_type,
       row.screenshot_key,
       "payment-proof.png"
@@ -375,13 +398,14 @@ export async function getPayoutScreenshotFile(
     const [row] = await sequelize.query<{
       farmer_id: string;
       technician_id: string;
+      screenshot_bucket: string | null;
       screenshot_key: string | null;
       screenshot_mime_type: string | null;
       screenshot_file_data: Buffer | null;
     }>(
       `
       SELECT b.farmer_id, pp.technician_id,
-             pp.screenshot_key, pp.screenshot_mime_type, pp.screenshot_file_data
+             pp.screenshot_bucket, pp.screenshot_key, pp.screenshot_mime_type, pp.screenshot_file_data
       FROM payment_payouts pp
       JOIN bookings b ON b.id = pp.booking_id
       WHERE pp.id = :payoutId
@@ -398,14 +422,19 @@ export async function getPayoutScreenshotFile(
       res.status(403).json({ message: "Forbidden: not authorized to view this screenshot." });
       return;
     }
-    if (!row.screenshot_file_data) {
+    const bytes = await resolveStoredObjectBytes({
+      legacyBytes: row.screenshot_file_data,
+      bucket: row.screenshot_bucket,
+      key: row.screenshot_key,
+    });
+    if (!bytes) {
       res.status(404).json({ message: "No screenshot attached to this payout." });
       return;
     }
 
     streamPrivateImage(
       res,
-      row.screenshot_file_data,
+      bytes,
       row.screenshot_mime_type,
       row.screenshot_key,
       "payout-proof.png"
@@ -465,8 +494,8 @@ export async function listTechnicianPayouts(
         pp.payout_method::text AS payout_method,
         pp.reference_id,
         pp.status::text AS status,
-        (pp.screenshot_file_data IS NOT NULL) AS has_screenshot,
-        (p.screenshot_file_data IS NOT NULL) AS payment_has_screenshot,
+        (pp.screenshot_file_data IS NOT NULL OR (pp.screenshot_bucket IS NOT NULL AND pp.screenshot_key IS NOT NULL)) AS has_screenshot,
+        (p.screenshot_file_data IS NOT NULL OR (p.screenshot_bucket IS NOT NULL AND p.screenshot_key IS NOT NULL)) AS payment_has_screenshot,
         pp.recipient_account_name,
         pp.recipient_account_number,
         pp.recipient_bank_name,
@@ -507,7 +536,7 @@ export async function listTechnicianPayouts(
         p.admin_commission_amount::text AS admin_commission_amount,
         p.technician_payout_amount::text AS technician_payout_amount,
         p.provider::text AS provider,
-        (p.screenshot_file_data IS NOT NULL) AS has_screenshot,
+        (p.screenshot_file_data IS NOT NULL OR (p.screenshot_bucket IS NOT NULL AND p.screenshot_key IS NOT NULL)) AS has_screenshot,
         p.reviewed_at
       FROM payments p
       JOIN bookings b ON b.id = p.booking_id

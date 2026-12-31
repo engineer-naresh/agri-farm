@@ -9,6 +9,14 @@ import {
   streamPrivateImage,
   validateImageDataUrl,
 } from "../../../shared/image-validation.js";
+import {
+  STORAGE_BUCKETS,
+  type StorageObjectRef,
+  deleteStoredObjectsQuietly,
+  handleStorageError,
+  resolveStoredObjectBytes,
+  uploadPrivateObject,
+} from "../../../shared/object-storage.js";
 
 const VALID_TECH_STATUSES = new Set([
   "PENDING",
@@ -218,7 +226,7 @@ export async function listAdminTechnicians(
       `
       SELECT id, technician_id, document_type, storage_bucket, storage_key,
              mime_type, size_bytes::text AS size_bytes,
-             (file_data IS NOT NULL) AS has_file
+             (file_data IS NOT NULL OR (storage_bucket IS NOT NULL AND storage_key IS NOT NULL)) AS has_file
       FROM technician_documents
       ORDER BY created_at DESC
       `,
@@ -295,13 +303,14 @@ export async function getAdminTechnicianDocumentFile(
 
   try {
     const [doc] = await sequelize.query<{
+      storage_bucket: string | null;
       storage_key: string;
       document_type: string;
       mime_type: string | null;
       file_data: Buffer | null;
     }>(
       `
-      SELECT storage_key, document_type, mime_type, file_data
+      SELECT storage_bucket, storage_key, document_type, mime_type, file_data
       FROM technician_documents
       WHERE id = :docId AND technician_id = :techId
       LIMIT 1
@@ -313,7 +322,12 @@ export async function getAdminTechnicianDocumentFile(
       res.status(404).json({ message: "Document not found." });
       return;
     }
-    if (!doc.file_data) {
+    const bytes = await resolveStoredObjectBytes({
+      legacyBytes: doc.file_data,
+      bucket: doc.storage_bucket,
+      key: doc.storage_key,
+    });
+    if (!bytes) {
       res.status(404).json({
         message:
           "Document file bytes were not saved when this technician submitted (submitted before document storage was enabled). Ask the technician to re-upload.",
@@ -334,7 +348,7 @@ export async function getAdminTechnicianDocumentFile(
     res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.status(200).send(doc.file_data);
+    res.status(200).send(bytes);
   } catch (error) {
     console.error("Admin get technician document error:", error);
     res.status(500).json({ message: "Failed to load verification document." });
@@ -353,12 +367,13 @@ export async function getAdminTechnicianPayoutQrFile(
 
   try {
     const [row] = await sequelize.query<{
+      payout_qr_storage_bucket: string | null;
       payout_qr_storage_key: string | null;
       payout_qr_mime_type: string | null;
       payout_qr_file_data: Buffer | null;
     }>(
       `
-      SELECT payout_qr_storage_key, payout_qr_mime_type, payout_qr_file_data
+      SELECT payout_qr_storage_bucket, payout_qr_storage_key, payout_qr_mime_type, payout_qr_file_data
       FROM technician_profiles
       WHERE user_id = :techId
       LIMIT 1
@@ -366,16 +381,24 @@ export async function getAdminTechnicianPayoutQrFile(
       { replacements: { techId }, type: QueryTypes.SELECT }
     );
 
-    if (!row?.payout_qr_file_data) {
+    const bytes = row
+      ? await resolveStoredObjectBytes({
+          legacyBytes: row.payout_qr_file_data,
+          bucket: row.payout_qr_storage_bucket,
+          key: row.payout_qr_storage_key,
+        })
+      : null;
+
+    if (!bytes) {
       res.status(404).json({ message: "No payout QR uploaded for this technician." });
       return;
     }
 
     streamPrivateImage(
       res,
-      row.payout_qr_file_data,
-      row.payout_qr_mime_type,
-      row.payout_qr_storage_key,
+      bytes,
+      row?.payout_qr_mime_type,
+      row?.payout_qr_storage_key,
       "technician-payout-qr.png"
     );
   } catch (error) {
@@ -902,19 +925,19 @@ export async function listAdminPayments(
         p.status::text AS status,
         p.failure_reason,
         p.rejection_reason,
-        (p.screenshot_file_data IS NOT NULL) AS has_screenshot,
+        (p.screenshot_file_data IS NOT NULL OR (p.screenshot_bucket IS NOT NULL AND p.screenshot_key IS NOT NULL)) AS has_screenshot,
         p.reviewed_at,
         p.created_at,
         tp.payout_method::text AS payout_method,
         tp.payout_account_name,
         tp.payout_account_number,
         tp.payout_bank_name,
-        (tp.payout_qr_file_data IS NOT NULL) AS has_payout_qr,
+        (tp.payout_qr_file_data IS NOT NULL OR (tp.payout_qr_storage_bucket IS NOT NULL AND tp.payout_qr_storage_key IS NOT NULL)) AS has_payout_qr,
         lp.id AS latest_payout_id,
         lp.status::text AS latest_payout_status,
         lp.payout_method::text AS latest_payout_method,
         lp.reference_id AS latest_payout_ref,
-        (lp.screenshot_file_data IS NOT NULL) AS latest_payout_has_screenshot,
+        (lp.screenshot_file_data IS NOT NULL OR (lp.screenshot_bucket IS NOT NULL AND lp.screenshot_key IS NOT NULL)) AS latest_payout_has_screenshot,
         lp.sent_at AS latest_payout_sent_at,
         lp.tech_verified_at AS latest_payout_verified_at,
         lp.dispute_reason AS latest_payout_dispute_reason
@@ -1306,6 +1329,7 @@ export async function sendAdminPayout(
     "payout-proof.png"
   );
 
+  let uploadedPayoutShot: StorageObjectRef | null = null;
   const transaction = await sequelize.transaction();
   try {
     const [payment] = await sequelize.query<{
@@ -1380,6 +1404,12 @@ export async function sendAdminPayout(
     const recipientBankName =
       inputRecipientBank || payment.tech_bank_name || null;
     const storageKey = `${paymentId}/${crypto.randomUUID()}_${safeName}`;
+    uploadedPayoutShot = await uploadPrivateObject({
+      bucket: STORAGE_BUCKETS.PAYOUT_SCREENSHOTS,
+      key: storageKey,
+      buffer: parsedShot.buffer,
+      contentType: parsedShot.mimeType,
+    });
 
     const [inserted] = await sequelize.query<{ id: string }>(
       `
@@ -1394,7 +1424,7 @@ export async function sendAdminPayout(
         gen_random_uuid(), :paymentId, :bookingId, :technicianId, :amount, 'NPR',
         :payoutMethod, :referenceId,
         :recipientAccountName, :recipientAccountNumber, :recipientBankName,
-        'payout-screenshots', :storageKey, :mimeType, :sizeBytes, :fileData,
+        :screenshotBucket, :storageKey, :mimeType, :sizeBytes, NULL,
         'SENT_AWAITING_TECH_CONFIRM', :adminId, NOW(), NOW(), NOW()
       )
       RETURNING id
@@ -1410,10 +1440,10 @@ export async function sendAdminPayout(
           recipientAccountName,
           recipientAccountNumber,
           recipientBankName,
-          storageKey,
+          screenshotBucket: uploadedPayoutShot.bucket,
+          storageKey: uploadedPayoutShot.key,
           mimeType: parsedShot.mimeType,
           sizeBytes: parsedShot.buffer.length,
-          fileData: parsedShot.buffer,
           adminId,
         },
         type: QueryTypes.SELECT,
@@ -1477,8 +1507,10 @@ export async function sendAdminPayout(
     });
   } catch (error) {
     await transaction.rollback();
-    console.error("Send admin payout error:", error);
-    res.status(500).json({ message: "Failed to record payout transfer." });
+    if (uploadedPayoutShot) {
+      await deleteStoredObjectsQuietly([uploadedPayoutShot]);
+    }
+    handleStorageError(res, error, "Failed to record payout transfer.");
   }
 }
 

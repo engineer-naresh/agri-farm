@@ -10,6 +10,7 @@
     "db:migrate": "sequelize-cli db:migrate --options-path .sequelizerc.cjs",
     "db:migrate:undo": "sequelize-cli db:migrate:undo --options-path .sequelizerc.cjs",
     "seed:admin": "tsx src/scripts/seedAdmin.ts",
+    "migrate:images": "tsx src/scripts/migrateImagesToStorage.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "license": "ISC",

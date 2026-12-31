@@ -3,6 +3,14 @@ import type { Response } from "express";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/index.js";
 import type { AuthenticatedRequest } from "../../shared/auth.middleware.js";
+import {
+  STORAGE_BUCKETS,
+  type StorageObjectRef,
+  deleteStoredObjectsQuietly,
+  handleStorageError,
+  resolveStoredObjectBytes,
+  uploadPrivateObject,
+} from "../../shared/object-storage.js";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BOOKING_IMAGES = 5;
@@ -232,6 +240,7 @@ export async function createBooking(
   }
   const endAt = new Date(startAt.getTime() + 30 * 60 * 1000);
 
+  const uploadedObjects: StorageObjectRef[] = [];
   const transaction = await sequelize.transaction();
   try {
     const [tech] = await sequelize.query<{
@@ -331,22 +340,31 @@ export async function createBooking(
     if (linkedAiRequestId && uploadedImages.length > 0) {
       for (const img of uploadedImages) {
         const safeName = img.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+        const storageKey = `${linkedAiRequestId}/${crypto.randomUUID()}_${safeName}`;
+        const stored = await uploadPrivateObject({
+          bucket: STORAGE_BUCKETS.AI_REQUEST_IMAGES,
+          key: storageKey,
+          buffer: img.buffer,
+          contentType: img.mimeType,
+        });
+        uploadedObjects.push(stored);
+
         await sequelize.query(
           `
           INSERT INTO ai_request_images (
             id, ai_request_id, storage_bucket, storage_key, mime_type, size_bytes, file_data, created_at
           )
           VALUES (
-            gen_random_uuid(), :aiRequestId, 'ai-request-images', :storageKey, :mimeType, :sizeBytes, :fileData, NOW()
+            gen_random_uuid(), :aiRequestId, :storageBucket, :storageKey, :mimeType, :sizeBytes, NULL, NOW()
           )
           `,
           {
             replacements: {
               aiRequestId: linkedAiRequestId,
-              storageKey: `${linkedAiRequestId}/${safeName}`,
+              storageBucket: stored.bucket,
+              storageKey: stored.key,
               mimeType: img.mimeType,
               sizeBytes: img.buffer.length,
-              fileData: img.buffer,
             },
             transaction,
           }
@@ -419,8 +437,8 @@ export async function createBooking(
     });
   } catch (error) {
     await transaction.rollback();
-    console.error("Create booking error:", error);
-    res.status(500).json({ message: "Failed to create booking request." });
+    await deleteStoredObjectsQuietly(uploadedObjects);
+    handleStorageError(res, error, "Failed to create booking request.");
   }
 }
 
@@ -578,7 +596,7 @@ export async function listMyBookings(
         `
         SELECT id, ai_request_id, storage_key, mime_type,
                size_bytes::text AS size_bytes,
-               (file_data IS NOT NULL) AS has_file
+               (file_data IS NOT NULL OR (storage_bucket IS NOT NULL AND storage_key IS NOT NULL)) AS has_file
         FROM ai_request_images
         WHERE ai_request_id IN (:requestIds)
         ORDER BY created_at ASC
@@ -1277,7 +1295,7 @@ export async function getBookingMessages(
         m.content,
         m.image_storage_key,
         m.image_mime_type,
-        (m.image_data IS NOT NULL) AS has_image,
+        (m.image_data IS NOT NULL OR (m.image_bucket IS NOT NULL AND m.image_storage_key IS NOT NULL)) AS has_image,
         m.created_at
       FROM messages m
       JOIN users u ON u.id = m.sender_id
@@ -1364,6 +1382,7 @@ export async function postBookingMessage(
     return;
   }
 
+  let uploadedChatImage: StorageObjectRef | null = null;
   const transaction = await sequelize.transaction();
   try {
     const [room] = await sequelize.query<{
@@ -1405,6 +1424,12 @@ export async function postBookingMessage(
       const safeName =
         parsedImage.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "photo";
       const storageKey = `${room.room_id}/${crypto.randomUUID()}_${safeName}`;
+      uploadedChatImage = await uploadPrivateObject({
+        bucket: STORAGE_BUCKETS.CHAT_IMAGES,
+        key: storageKey,
+        buffer: parsedImage.buffer,
+        contentType: parsedImage.mimeType,
+      });
       imageName = safeName;
       imageMimeType = parsedImage.mimeType;
 
@@ -1419,7 +1444,7 @@ export async function postBookingMessage(
         )
         VALUES (
           gen_random_uuid(), :roomId, :userId, 'IMAGE', :content,
-          'chat-images', :storageKey, :mimeType, :imageData, NOW()
+          :imageBucket, :storageKey, :mimeType, NULL, NOW()
         )
         RETURNING id, created_at
         `,
@@ -1428,9 +1453,9 @@ export async function postBookingMessage(
             roomId: room.room_id,
             userId,
             content: content || null,
-            storageKey,
+            imageBucket: uploadedChatImage.bucket,
+            storageKey: uploadedChatImage.key,
             mimeType: parsedImage.mimeType,
-            imageData: parsedImage.buffer,
           },
           type: QueryTypes.SELECT,
           transaction,
@@ -1477,8 +1502,10 @@ export async function postBookingMessage(
     });
   } catch (error) {
     await transaction.rollback();
-    console.error("Post message error:", error);
-    res.status(500).json({ message: "Failed to send message." });
+    if (uploadedChatImage) {
+      await deleteStoredObjectsQuietly([uploadedChatImage]);
+    }
+    handleStorageError(res, error, "Failed to send message.");
   }
 }
 
@@ -1525,12 +1552,13 @@ export async function getChatMessageImageFile(
     }
 
     const [msg] = await sequelize.query<{
+      image_bucket: string | null;
       image_storage_key: string | null;
       image_mime_type: string | null;
       image_data: Buffer | null;
     }>(
       `
-      SELECT image_storage_key, image_mime_type, image_data
+      SELECT image_bucket, image_storage_key, image_mime_type, image_data
       FROM messages
       WHERE id = :messageId AND chat_room_id = :roomId AND message_type = 'IMAGE'
       LIMIT 1
@@ -1542,7 +1570,12 @@ export async function getChatMessageImageFile(
       res.status(404).json({ message: "Image message not found." });
       return;
     }
-    if (!msg.image_data) {
+    const bytes = await resolveStoredObjectBytes({
+      legacyBytes: msg.image_data,
+      bucket: msg.image_bucket,
+      key: msg.image_storage_key,
+    });
+    if (!bytes) {
       res.status(404).json({
         message: "Image preview unavailable.",
       });
@@ -1562,7 +1595,7 @@ export async function getChatMessageImageFile(
     res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.status(200).send(msg.image_data);
+    res.status(200).send(bytes);
   } catch (error) {
     console.error("Get chat message image error:", error);
     res.status(500).json({ message: "Failed to load chat image." });
@@ -1616,9 +1649,28 @@ export async function deleteChatRoom(
       return;
     }
 
+    const chatObjectsToDelete = await sequelize.query<{
+      image_bucket: string | null;
+      image_storage_key: string | null;
+    }>(
+      `
+      SELECT image_bucket, image_storage_key
+      FROM messages
+      WHERE chat_room_id = :roomId AND message_type = 'IMAGE'
+      `,
+      { replacements: { roomId: room.room_id }, type: QueryTypes.SELECT }
+    );
+
     await sequelize.query(`DELETE FROM chat_rooms WHERE id = :roomId`, {
       replacements: { roomId: room.room_id },
     });
+
+    await deleteStoredObjectsQuietly(
+      chatObjectsToDelete.map((m) => ({
+        bucket: m.image_bucket,
+        key: m.image_storage_key,
+      }))
+    );
 
     res.status(200).json({ bookingId, roomId: room.room_id, deleted: true });
   } catch (error) {
@@ -1685,6 +1737,42 @@ export async function deleteBooking(
       { replacements: { bookingId }, transaction }
     );
 
+    const payoutShotsToDelete = await sequelize.query<{
+      screenshot_bucket: string | null;
+      screenshot_key: string | null;
+    }>(
+      `
+      SELECT screenshot_bucket, screenshot_key
+      FROM payment_payouts
+      WHERE booking_id = :bookingId
+         OR payment_id IN (SELECT id FROM payments WHERE booking_id = :bookingId)
+      `,
+      { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
+    );
+    const paymentShotsToDelete = await sequelize.query<{
+      screenshot_bucket: string | null;
+      screenshot_key: string | null;
+    }>(
+      `
+      SELECT screenshot_bucket, screenshot_key
+      FROM payments
+      WHERE booking_id = :bookingId
+      `,
+      { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
+    );
+    const chatImagesToDelete = await sequelize.query<{
+      image_bucket: string | null;
+      image_storage_key: string | null;
+    }>(
+      `
+      SELECT m.image_bucket, m.image_storage_key
+      FROM messages m
+      JOIN chat_rooms cr ON cr.id = m.chat_room_id
+      WHERE cr.booking_id = :bookingId AND m.message_type = 'IMAGE'
+      `,
+      { replacements: { bookingId }, type: QueryTypes.SELECT, transaction }
+    );
+
     await sequelize.query(
       `
       DELETE FROM payment_payouts
@@ -1699,7 +1787,7 @@ export async function deleteBooking(
       { replacements: { bookingId }, transaction }
     );
 
-    // Cascades to chat_rooms, messages (including image_data), and reviews.
+    // Cascades to chat_rooms, messages, and reviews.
     await sequelize.query(
       `DELETE FROM bookings WHERE id = :bookingId`,
       { replacements: { bookingId }, transaction }
@@ -1727,6 +1815,20 @@ export async function deleteBooking(
     }
 
     await transaction.commit();
+    await deleteStoredObjectsQuietly([
+      ...payoutShotsToDelete.map((r) => ({
+        bucket: r.screenshot_bucket,
+        key: r.screenshot_key,
+      })),
+      ...paymentShotsToDelete.map((r) => ({
+        bucket: r.screenshot_bucket,
+        key: r.screenshot_key,
+      })),
+      ...chatImagesToDelete.map((r) => ({
+        bucket: r.image_bucket,
+        key: r.image_storage_key,
+      })),
+    ]);
     res.status(200).json({ id: bookingId, deleted: true });
   } catch (error) {
     await transaction.rollback();

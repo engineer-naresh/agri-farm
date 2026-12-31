@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { Response } from "express";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../../config/index.js";
@@ -8,6 +9,14 @@ import {
   sanitizeImageFilename,
   streamPrivateImage,
 } from "../../../shared/image-validation.js";
+import {
+  STORAGE_BUCKETS,
+  type StorageObjectRef,
+  deleteStoredObjectsQuietly,
+  handleStorageError,
+  resolveStoredObjectBytes,
+  uploadPrivateObject,
+} from "../../../shared/object-storage.js";
 
 const DAY_NAMES = [
   "Sunday",
@@ -122,7 +131,7 @@ export async function getTechnicianProfile(
         tp.payout_account_number,
         tp.payout_bank_name,
         tp.payout_qr_mime_type,
-        (tp.payout_qr_file_data IS NOT NULL) AS has_payout_qr
+        (tp.payout_qr_file_data IS NOT NULL OR (tp.payout_qr_storage_bucket IS NOT NULL AND tp.payout_qr_storage_key IS NOT NULL)) AS has_payout_qr
       FROM users u
       LEFT JOIN technician_profiles tp ON tp.user_id = u.id
       WHERE u.id = :userId
@@ -148,7 +157,7 @@ export async function getTechnicianProfile(
       `
       SELECT id, document_type, storage_bucket, storage_key, mime_type,
              size_bytes::text AS size_bytes,
-             (file_data IS NOT NULL) AS has_file,
+             (file_data IS NOT NULL OR (storage_bucket IS NOT NULL AND storage_key IS NOT NULL)) AS has_file,
              created_at
       FROM technician_documents
       WHERE technician_id = :userId
@@ -307,14 +316,40 @@ export async function updateTechnicianProfile(
     };
   }
 
+  let uploadedQr: StorageObjectRef | null = null;
+  let oldQrToDelete: StorageObjectRef | null = null;
   const transaction = await sequelize.transaction();
   try {
+    const [existingProfile] = await sequelize.query<{
+      payout_qr_storage_bucket: string | null;
+      payout_qr_storage_key: string | null;
+    }>(
+      `SELECT payout_qr_storage_bucket, payout_qr_storage_key FROM technician_profiles WHERE user_id = :userId LIMIT 1`,
+      { replacements: { userId }, type: QueryTypes.SELECT, transaction }
+    );
+
     await sequelize.query(
       `UPDATE users SET name = :fullName, updated_at = NOW() WHERE id = :userId`,
       { replacements: { fullName, userId }, transaction }
     );
 
     if (payoutQrParsed) {
+      uploadedQr = await uploadPrivateObject({
+        bucket: STORAGE_BUCKETS.TECHNICIAN_PAYOUT_QR,
+        key: `${userId}/${crypto.randomUUID()}_${payoutQrParsed.name}`,
+        buffer: payoutQrParsed.buffer,
+        contentType: payoutQrParsed.mimeType,
+      });
+      if (
+        existingProfile?.payout_qr_storage_bucket &&
+        existingProfile.payout_qr_storage_key
+      ) {
+        oldQrToDelete = {
+          bucket: existingProfile.payout_qr_storage_bucket,
+          key: existingProfile.payout_qr_storage_key,
+        };
+      }
+
       await sequelize.query(
         `
         INSERT INTO technician_profiles (
@@ -328,7 +363,7 @@ export async function updateTechnicianProfile(
           :userId, :specialization, :experienceYears, :consultationFee,
           :province, :district, :availabilityStatus, 'PENDING',
           :payoutMethod, :payoutAccountName, :payoutAccountNumber, :payoutBankName,
-          'technician-payout-qr', :qrKey, :qrMime, :qrSize, :qrData,
+          :qrBucket, :qrKey, :qrMime, :qrSize, NULL,
           NOW(), NOW()
         )
         ON CONFLICT (user_id) DO UPDATE
@@ -346,7 +381,7 @@ export async function updateTechnicianProfile(
             payout_qr_storage_key = EXCLUDED.payout_qr_storage_key,
             payout_qr_mime_type = EXCLUDED.payout_qr_mime_type,
             payout_qr_size_bytes = EXCLUDED.payout_qr_size_bytes,
-            payout_qr_file_data = EXCLUDED.payout_qr_file_data,
+            payout_qr_file_data = NULL,
             updated_at = NOW()
         `,
         {
@@ -362,15 +397,25 @@ export async function updateTechnicianProfile(
             payoutAccountName,
             payoutAccountNumber,
             payoutBankName: payoutBankName || null,
-            qrKey: `${userId}/${payoutQrParsed.name}`,
+            qrBucket: uploadedQr.bucket,
+            qrKey: uploadedQr.key,
             qrMime: payoutQrParsed.mimeType,
             qrSize: payoutQrParsed.buffer.length,
-            qrData: payoutQrParsed.buffer,
           },
           transaction,
         }
       );
     } else {
+      if (
+        removePayoutQr &&
+        existingProfile?.payout_qr_storage_bucket &&
+        existingProfile.payout_qr_storage_key
+      ) {
+        oldQrToDelete = {
+          bucket: existingProfile.payout_qr_storage_bucket,
+          key: existingProfile.payout_qr_storage_key,
+        };
+      }
       await sequelize.query(
         `
         INSERT INTO technician_profiles (
@@ -424,11 +469,16 @@ export async function updateTechnicianProfile(
     }
 
     await transaction.commit();
+    if (oldQrToDelete) {
+      await deleteStoredObjectsQuietly([oldQrToDelete]);
+    }
     res.status(200).json({ message: "Technician profile saved." });
   } catch (error) {
     await transaction.rollback();
-    console.error("Update technician profile error:", error);
-    res.status(500).json({ message: "Failed to save technician profile." });
+    if (uploadedQr) {
+      await deleteStoredObjectsQuietly([uploadedQr]);
+    }
+    handleStorageError(res, error, "Failed to save technician profile.");
   }
 }
 
@@ -588,14 +638,41 @@ export async function submitTechnicianVerification(
     }
   }
 
+  const uploadedObjects: StorageObjectRef[] = [];
+  const objectsToDeleteAfterCommit: StorageObjectRef[] = [];
   const transaction = await sequelize.transaction();
   try {
+    const [existingProfile] = await sequelize.query<{
+      payout_qr_storage_bucket: string | null;
+      payout_qr_storage_key: string | null;
+    }>(
+      `SELECT payout_qr_storage_bucket, payout_qr_storage_key FROM technician_profiles WHERE user_id = :userId LIMIT 1`,
+      { replacements: { userId }, type: QueryTypes.SELECT, transaction }
+    );
+
     await sequelize.query(
       `UPDATE users SET name = :fullName, updated_at = NOW() WHERE id = :userId`,
       { replacements: { fullName, userId }, transaction }
     );
 
     if (payoutQrParsed) {
+      const storedQr = await uploadPrivateObject({
+        bucket: STORAGE_BUCKETS.TECHNICIAN_PAYOUT_QR,
+        key: `${userId}/${crypto.randomUUID()}_${payoutQrParsed.name}`,
+        buffer: payoutQrParsed.buffer,
+        contentType: payoutQrParsed.mimeType,
+      });
+      uploadedObjects.push(storedQr);
+      if (
+        existingProfile?.payout_qr_storage_bucket &&
+        existingProfile.payout_qr_storage_key
+      ) {
+        objectsToDeleteAfterCommit.push({
+          bucket: existingProfile.payout_qr_storage_bucket,
+          key: existingProfile.payout_qr_storage_key,
+        });
+      }
+
       await sequelize.query(
         `
         INSERT INTO technician_profiles (
@@ -609,7 +686,7 @@ export async function submitTechnicianVerification(
           :userId, :specialization, :experienceYears, :consultationFee,
           :province, :district, 'PENDING', 'AVAILABLE',
           :payoutMethod, :payoutAccountName, :payoutAccountNumber, :payoutBankName,
-          'technician-payout-qr', :qrKey, :qrMime, :qrSize, :qrData,
+          :qrBucket, :qrKey, :qrMime, :qrSize, NULL,
           NULL, NOW(), NOW()
         )
         ON CONFLICT (user_id) DO UPDATE
@@ -627,7 +704,7 @@ export async function submitTechnicianVerification(
             payout_qr_storage_key = EXCLUDED.payout_qr_storage_key,
             payout_qr_mime_type = EXCLUDED.payout_qr_mime_type,
             payout_qr_size_bytes = EXCLUDED.payout_qr_size_bytes,
-            payout_qr_file_data = EXCLUDED.payout_qr_file_data,
+            payout_qr_file_data = NULL,
             rejection_reason = NULL,
             updated_at = NOW()
         `,
@@ -643,10 +720,10 @@ export async function submitTechnicianVerification(
             payoutAccountName,
             payoutAccountNumber,
             payoutBankName: payoutBankName || null,
-            qrKey: `${userId}/${payoutQrParsed.name}`,
+            qrBucket: storedQr.bucket,
+            qrKey: storedQr.key,
             qrMime: payoutQrParsed.mimeType,
             qrSize: payoutQrParsed.buffer.length,
-            qrData: payoutQrParsed.buffer,
           },
           transaction,
         }
@@ -699,6 +776,26 @@ export async function submitTechnicianVerification(
     }
 
     if (keepDocIds.length > 0) {
+      const removedDocs = await sequelize.query<{
+        storage_bucket: string | null;
+        storage_key: string | null;
+      }>(
+        `
+        SELECT storage_bucket, storage_key
+        FROM technician_documents
+        WHERE technician_id = :userId
+          AND id NOT IN (:keepDocIds)
+        `,
+        { replacements: { userId, keepDocIds }, type: QueryTypes.SELECT, transaction }
+      );
+      for (const d of removedDocs) {
+        if (d.storage_bucket && d.storage_key) {
+          objectsToDeleteAfterCommit.push({
+            bucket: d.storage_bucket,
+            key: d.storage_key,
+          });
+        }
+      }
       await sequelize.query(
         `
         DELETE FROM technician_documents
@@ -708,6 +805,25 @@ export async function submitTechnicianVerification(
         { replacements: { userId, keepDocIds }, transaction }
       );
     } else {
+      const removedDocs = await sequelize.query<{
+        storage_bucket: string | null;
+        storage_key: string | null;
+      }>(
+        `
+        SELECT storage_bucket, storage_key
+        FROM technician_documents
+        WHERE technician_id = :userId
+        `,
+        { replacements: { userId }, type: QueryTypes.SELECT, transaction }
+      );
+      for (const d of removedDocs) {
+        if (d.storage_bucket && d.storage_key) {
+          objectsToDeleteAfterCommit.push({
+            bucket: d.storage_bucket,
+            key: d.storage_key,
+          });
+        }
+      }
       await sequelize.query(
         `DELETE FROM technician_documents WHERE technician_id = :userId`,
         { replacements: { userId }, transaction }
@@ -716,23 +832,32 @@ export async function submitTechnicianVerification(
 
     for (const doc of newDocs) {
       const safeName = doc.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+      const storageKey = `${userId}/${crypto.randomUUID()}_${safeName}`;
+      const storedDoc = await uploadPrivateObject({
+        bucket: STORAGE_BUCKETS.TECHNICIAN_KYC,
+        key: storageKey,
+        buffer: doc.fileData,
+        contentType: doc.mimeType,
+      });
+      uploadedObjects.push(storedDoc);
+
       await sequelize.query(
         `
         INSERT INTO technician_documents (
           id, technician_id, document_type, storage_bucket, storage_key, mime_type, size_bytes, file_data, created_at
         )
         VALUES (
-          gen_random_uuid(), :userId, :docType, 'technician-kyc', :storageKey, :mimeType, :sizeBytes, :fileData, NOW()
+          gen_random_uuid(), :userId, :docType, :storageBucket, :storageKey, :mimeType, :sizeBytes, NULL, NOW()
         )
         `,
         {
           replacements: {
             userId,
             docType: doc.docType,
-            storageKey: `${userId}/${safeName}`,
+            storageBucket: storedDoc.bucket,
+            storageKey: storedDoc.key,
             mimeType: doc.mimeType,
             sizeBytes: doc.sizeBytes,
-            fileData: doc.fileData,
           },
           transaction,
         }
@@ -767,14 +892,15 @@ export async function submitTechnicianVerification(
     }
 
     await transaction.commit();
+    await deleteStoredObjectsQuietly(objectsToDeleteAfterCommit);
     res.status(200).json({
       message: "Verification submitted for admin review.",
       verificationStatus: "PENDING",
     });
   } catch (error) {
     await transaction.rollback();
-    console.error("Submit technician verification error:", error);
-    res.status(500).json({ message: "Failed to submit verification." });
+    await deleteStoredObjectsQuietly(uploadedObjects);
+    handleStorageError(res, error, "Failed to submit verification.");
   }
 }
 
@@ -795,13 +921,14 @@ export async function getTechnicianDocumentFile(
 
   try {
     const [doc] = await sequelize.query<{
+      storage_bucket: string | null;
       storage_key: string;
       document_type: string;
       mime_type: string | null;
       file_data: Buffer | null;
     }>(
       `
-      SELECT storage_key, document_type, mime_type, file_data
+      SELECT storage_bucket, storage_key, document_type, mime_type, file_data
       FROM technician_documents
       WHERE id = :docId AND technician_id = :userId
       LIMIT 1
@@ -813,7 +940,12 @@ export async function getTechnicianDocumentFile(
       res.status(404).json({ message: "Document not found." });
       return;
     }
-    if (!doc.file_data) {
+    const bytes = await resolveStoredObjectBytes({
+      legacyBytes: doc.file_data,
+      bucket: doc.storage_bucket,
+      key: doc.storage_key,
+    });
+    if (!bytes) {
       res.status(404).json({
         message: "Document file preview is unavailable. Please re-upload this file.",
       });
@@ -830,7 +962,7 @@ export async function getTechnicianDocumentFile(
     res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.status(200).send(doc.file_data);
+    res.status(200).send(bytes);
   } catch (error) {
     console.error("Get technician document file error:", error);
     res.status(500).json({ message: "Failed to load document." });
@@ -849,12 +981,13 @@ export async function getTechnicianPayoutQrFile(
 
   try {
     const [row] = await sequelize.query<{
+      payout_qr_storage_bucket: string | null;
       payout_qr_storage_key: string | null;
       payout_qr_mime_type: string | null;
       payout_qr_file_data: Buffer | null;
     }>(
       `
-      SELECT payout_qr_storage_key, payout_qr_mime_type, payout_qr_file_data
+      SELECT payout_qr_storage_bucket, payout_qr_storage_key, payout_qr_mime_type, payout_qr_file_data
       FROM technician_profiles
       WHERE user_id = :userId
       LIMIT 1
@@ -862,16 +995,24 @@ export async function getTechnicianPayoutQrFile(
       { replacements: { userId }, type: QueryTypes.SELECT }
     );
 
-    if (!row?.payout_qr_file_data) {
+    const bytes = row
+      ? await resolveStoredObjectBytes({
+          legacyBytes: row.payout_qr_file_data,
+          bucket: row.payout_qr_storage_bucket,
+          key: row.payout_qr_storage_key,
+        })
+      : null;
+
+    if (!bytes) {
       res.status(404).json({ message: "No payout QR image uploaded." });
       return;
     }
 
     streamPrivateImage(
       res,
-      row.payout_qr_file_data,
-      row.payout_qr_mime_type,
-      row.payout_qr_storage_key,
+      bytes,
+      row?.payout_qr_mime_type,
+      row?.payout_qr_storage_key,
       "payout-qr.png"
     );
   } catch (error) {

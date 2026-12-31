@@ -1,8 +1,17 @@
+import crypto from "node:crypto";
 import type { Request, Response } from "express";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/index.js";
 import type { AuthenticatedRequest } from "../../shared/auth.middleware.js";
 import { env } from "../../shared/env.js";
+import {
+  STORAGE_BUCKETS,
+  type StorageObjectRef,
+  deleteStoredObjectsQuietly,
+  handleStorageError,
+  resolveStoredObjectBytes,
+  uploadPrivateObject,
+} from "../../shared/object-storage.js";
 
 const VALID_SEVERITIES = new Set(["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"]);
 const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
@@ -548,6 +557,7 @@ export async function createAiRequest(
     return;
   }
 
+  const uploadedObjects: StorageObjectRef[] = [];
   const transaction = await sequelize.transaction();
   let requestId = "";
   try {
@@ -568,22 +578,31 @@ export async function createAiRequest(
     for (const img of images) {
       const safeName = img.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
       const fileData = Buffer.from(img.base64, "base64");
+      const storageKey = `${requestId}/${crypto.randomUUID()}_${safeName}`;
+      const stored = await uploadPrivateObject({
+        bucket: STORAGE_BUCKETS.AI_REQUEST_IMAGES,
+        key: storageKey,
+        buffer: fileData,
+        contentType: img.mimeType,
+      });
+      uploadedObjects.push(stored);
+
       await sequelize.query(
         `
         INSERT INTO ai_request_images (
           id, ai_request_id, storage_bucket, storage_key, mime_type, size_bytes, file_data, created_at
         )
         VALUES (
-          gen_random_uuid(), :requestId, 'ai-request-images', :storageKey, :mimeType, :sizeBytes, :fileData, NOW()
+          gen_random_uuid(), :requestId, :storageBucket, :storageKey, :mimeType, :sizeBytes, NULL, NOW()
         )
         `,
         {
           replacements: {
             requestId,
-            storageKey: `${requestId}/${safeName}`,
+            storageBucket: stored.bucket,
+            storageKey: stored.key,
             mimeType: img.mimeType,
             sizeBytes: fileData.length,
-            fileData,
           },
           transaction,
         }
@@ -593,8 +612,8 @@ export async function createAiRequest(
     await transaction.commit();
   } catch (error) {
     await transaction.rollback();
-    console.error("Create AI request error:", error);
-    res.status(500).json({ message: "Failed to create AI diagnosis request." });
+    await deleteStoredObjectsQuietly(uploadedObjects);
+    handleStorageError(res, error, "Failed to create AI diagnosis request.");
     return;
   }
 
@@ -807,7 +826,7 @@ export async function getAiRequestById(
     }>(
       `
       SELECT id, storage_bucket, storage_key, mime_type, size_bytes::text AS size_bytes,
-             (file_data IS NOT NULL) AS has_file
+             (file_data IS NOT NULL OR (storage_bucket IS NOT NULL AND storage_key IS NOT NULL)) AS has_file
       FROM ai_request_images
       WHERE ai_request_id = :id
       ORDER BY created_at ASC
@@ -938,13 +957,15 @@ export async function postAiFollowUpMessage(
     }
 
     const storedImages = await sequelize.query<{
+      storage_bucket: string | null;
+      storage_key: string | null;
       mime_type: string | null;
       file_data: Buffer | null;
     }>(
       `
-      SELECT mime_type, file_data
+      SELECT storage_bucket, storage_key, mime_type, file_data
       FROM ai_request_images
-      WHERE ai_request_id = :id AND file_data IS NOT NULL
+      WHERE ai_request_id = :id
       ORDER BY created_at ASC
       LIMIT 5
       `,
@@ -974,12 +995,18 @@ export async function postAiFollowUpMessage(
       return;
     }
 
-    const images = storedImages
-      .filter(
-        (img): img is { mime_type: string; file_data: Buffer } =>
-          Boolean(img.mime_type && img.file_data)
-      )
-      .map((img) => ({ mimeType: img.mime_type, fileData: img.file_data }));
+    const images: Array<{ mimeType: string; fileData: Buffer }> = [];
+    for (const img of storedImages) {
+      if (!img.mime_type) continue;
+      const bytes = await resolveStoredObjectBytes({
+        legacyBytes: img.file_data,
+        bucket: img.storage_bucket,
+        key: img.storage_key,
+      });
+      if (bytes) {
+        images.push({ mimeType: img.mime_type, fileData: bytes });
+      }
+    }
 
     let reply: string;
     try {
@@ -1168,12 +1195,13 @@ export async function getAiRequestImageFile(
     }
 
     const [img] = await sequelize.query<{
+      storage_bucket: string | null;
       storage_key: string;
       mime_type: string | null;
       file_data: Buffer | null;
     }>(
       `
-      SELECT storage_key, mime_type, file_data
+      SELECT storage_bucket, storage_key, mime_type, file_data
       FROM ai_request_images
       WHERE id = :imageId AND ai_request_id = :requestId
       LIMIT 1
@@ -1185,7 +1213,12 @@ export async function getAiRequestImageFile(
       res.status(404).json({ message: "Image not found." });
       return;
     }
-    if (!img.file_data) {
+    const bytes = await resolveStoredObjectBytes({
+      legacyBytes: img.file_data,
+      bucket: img.storage_bucket,
+      key: img.storage_key,
+    });
+    if (!bytes) {
       res.status(404).json({
         message: "Image preview unavailable (submitted before image storage was enabled).",
       });
@@ -1205,7 +1238,7 @@ export async function getAiRequestImageFile(
     res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.status(200).send(img.file_data);
+    res.status(200).send(bytes);
   } catch (error) {
     console.error("Get AI request image error:", error);
     res.status(500).json({ message: "Failed to load image." });
@@ -1479,9 +1512,28 @@ export async function deleteAiRequest(
       return;
     }
 
+    const imagesToDelete = await sequelize.query<{
+      storage_bucket: string | null;
+      storage_key: string | null;
+    }>(
+      `
+      SELECT storage_bucket, storage_key
+      FROM ai_request_images
+      WHERE ai_request_id = :id
+      `,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+
     await sequelize.query(`DELETE FROM ai_requests WHERE id = :id`, {
       replacements: { id },
     });
+
+    await deleteStoredObjectsQuietly(
+      imagesToDelete.map((img) => ({
+        bucket: img.storage_bucket,
+        key: img.storage_key,
+      }))
+    );
 
     res.status(200).json({ id, deleted: true });
   } catch (error) {

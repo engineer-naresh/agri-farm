@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { Response } from "express";
 import { QueryTypes } from "sequelize";
 import { sequelize } from "../../config/index.js";
@@ -8,6 +9,14 @@ import {
   streamPrivateImage,
   validateImageDataUrl,
 } from "../../shared/image-validation.js";
+import {
+  STORAGE_BUCKETS,
+  type StorageObjectRef,
+  deleteStoredObjectsQuietly,
+  handleStorageError,
+  resolveStoredObjectBytes,
+  uploadPrivateObject,
+} from "../../shared/object-storage.js";
 
 export async function getPlatformPaymentSettings(
   _req: AuthenticatedRequest,
@@ -33,7 +42,7 @@ export async function getPlatformPaymentSettings(
         bank_name,
         qr_mime_type,
         qr_size_bytes::text AS qr_size_bytes,
-        (qr_file_data IS NOT NULL) AS has_qr,
+        (qr_file_data IS NOT NULL OR (qr_storage_bucket IS NOT NULL AND qr_storage_key IS NOT NULL)) AS has_qr,
         final_commission_percent,
         updated_at
       FROM platform_payment_settings
@@ -80,12 +89,13 @@ export async function getPlatformPaymentQrFile(
 ): Promise<void> {
   try {
     const [row] = await sequelize.query<{
+      qr_storage_bucket: string | null;
       qr_storage_key: string | null;
       qr_mime_type: string | null;
       qr_file_data: Buffer | null;
     }>(
       `
-      SELECT qr_storage_key, qr_mime_type, qr_file_data
+      SELECT qr_storage_bucket, qr_storage_key, qr_mime_type, qr_file_data
       FROM platform_payment_settings
       WHERE id = 1
       LIMIT 1
@@ -93,16 +103,24 @@ export async function getPlatformPaymentQrFile(
       { type: QueryTypes.SELECT }
     );
 
-    if (!row?.qr_file_data) {
+    const bytes = row
+      ? await resolveStoredObjectBytes({
+          legacyBytes: row.qr_file_data,
+          bucket: row.qr_storage_bucket,
+          key: row.qr_storage_key,
+        })
+      : null;
+
+    if (!bytes) {
       res.status(404).json({ message: "No admin QR image has been uploaded yet." });
       return;
     }
 
     streamPrivateImage(
       res,
-      row.qr_file_data,
-      row.qr_mime_type,
-      row.qr_storage_key,
+      bytes,
+      row?.qr_mime_type,
+      row?.qr_storage_key,
       "admin-payment-qr.png"
     );
   } catch (error) {
@@ -199,9 +217,32 @@ export async function updatePlatformPaymentSettings(
     qrParsed = { name, mimeType: validation.mimeType, buffer: validation.buffer };
   }
 
+  let uploadedQr: StorageObjectRef | null = null;
+  let oldQrToDelete: StorageObjectRef | null = null;
   const transaction = await sequelize.transaction();
   try {
+    const [existing] = await sequelize.query<{
+      qr_storage_bucket: string | null;
+      qr_storage_key: string | null;
+    }>(
+      `SELECT qr_storage_bucket, qr_storage_key FROM platform_payment_settings WHERE id = 1 LIMIT 1`,
+      { type: QueryTypes.SELECT, transaction }
+    );
+
     if (qrParsed) {
+      uploadedQr = await uploadPrivateObject({
+        bucket: STORAGE_BUCKETS.PLATFORM_PAYMENT,
+        key: `admin/${crypto.randomUUID()}_${qrParsed.name}`,
+        buffer: qrParsed.buffer,
+        contentType: qrParsed.mimeType,
+      });
+      if (existing?.qr_storage_bucket && existing.qr_storage_key) {
+        oldQrToDelete = {
+          bucket: existing.qr_storage_bucket,
+          key: existing.qr_storage_key,
+        };
+      }
+
       await sequelize.query(
         `
         INSERT INTO platform_payment_settings (
@@ -211,7 +252,7 @@ export async function updatePlatformPaymentSettings(
         )
         VALUES (
           1, :receivingMethod, :accountName, :accountNumber, :bankName,
-          'platform-payment', :qrKey, :qrMime, :qrSize, :qrData,
+          :qrBucket, :qrKey, :qrMime, :qrSize, NULL,
           :commissionPct, :adminId, NOW()
         )
         ON CONFLICT (id) DO UPDATE
@@ -223,7 +264,7 @@ export async function updatePlatformPaymentSettings(
             qr_storage_key = EXCLUDED.qr_storage_key,
             qr_mime_type = EXCLUDED.qr_mime_type,
             qr_size_bytes = EXCLUDED.qr_size_bytes,
-            qr_file_data = EXCLUDED.qr_file_data,
+            qr_file_data = NULL,
             final_commission_percent = EXCLUDED.final_commission_percent,
             updated_by = EXCLUDED.updated_by,
             updated_at = NOW()
@@ -234,10 +275,10 @@ export async function updatePlatformPaymentSettings(
             accountName,
             accountNumber,
             bankName: bankName || null,
-            qrKey: `admin/${qrParsed.name}`,
+            qrBucket: uploadedQr.bucket,
+            qrKey: uploadedQr.key,
             qrMime: qrParsed.mimeType,
             qrSize: qrParsed.buffer.length,
-            qrData: qrParsed.buffer,
             commissionPct: finalCommissionPercent,
             adminId,
           },
@@ -245,6 +286,12 @@ export async function updatePlatformPaymentSettings(
         }
       );
     } else {
+      if (removeQr && existing?.qr_storage_bucket && existing.qr_storage_key) {
+        oldQrToDelete = {
+          bucket: existing.qr_storage_bucket,
+          key: existing.qr_storage_key,
+        };
+      }
       await sequelize.query(
         `
         INSERT INTO platform_payment_settings (
@@ -306,10 +353,15 @@ export async function updatePlatformPaymentSettings(
     );
 
     await transaction.commit();
+    if (oldQrToDelete) {
+      await deleteStoredObjectsQuietly([oldQrToDelete]);
+    }
     res.status(200).json({ message: "Platform payment settings updated." });
   } catch (error) {
     await transaction.rollback();
-    console.error("Update platform payment settings error:", error);
-    res.status(500).json({ message: "Failed to update payment settings." });
+    if (uploadedQr) {
+      await deleteStoredObjectsQuietly([uploadedQr]);
+    }
+    handleStorageError(res, error, "Failed to update payment settings.");
   }
 }
