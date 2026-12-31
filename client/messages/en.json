@@ -1202,5 +1202,12 @@
     "listenAria": "Read AI answer aloud",
     "stopAria": "Stop reading aloud",
     "errFailed": "Could not play audio right now. Please try again."
+  },
+  "pwa": {
+    "installTitle": "Install AgriFarm App",
+    "installDesc": "Add AgriFarm to your home screen for quick, app-like access anytime.",
+    "iosHint": "Tap the Share button in Safari, then select \"Add to Home Screen\".",
+    "installButton": "Install",
+    "notNow": "Not now"
   }
 }
